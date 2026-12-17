@@ -20,7 +20,7 @@ jobs:
       - name: Set up Supabase CLI
         uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 3.6.0
 
       - name: Link Supabase project
         run: |
