@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceRoleClient } from '@/lib/supabase/server'
 import { normalizeWhatsAppDigits } from '@/lib/phone'
+import { verifyMetaSignature } from '@/lib/whatsapp-signature'
 
 // WhatsApp Cloud API webhook endpoint.
 //
@@ -46,7 +47,20 @@ async function resolveStudentIdByPhone(admin: ReturnType<typeof createServiceRol
 
 // POST: event delivery (inbound messages, statuses). Acknowledge fast so Meta doesn't retry.
 export async function POST(req: NextRequest) {
-  const body = await req.json().catch(() => null)
+  // The URL is public, so only trust deliveries signed with our Meta app secret
+  // (WHATSAPP_APP_SECRET = Meta App Dashboard → App settings → Basic → App secret).
+  // Verify against the raw bytes before parsing anything.
+  const rawBody = await req.text()
+  if (!verifyMetaSignature(rawBody, req.headers.get('x-hub-signature-256'), process.env.WHATSAPP_APP_SECRET)) {
+    console.warn('[whatsapp] rejected webhook POST with missing or invalid signature', {
+      secretConfigured: !!process.env.WHATSAPP_APP_SECRET,
+      hasSignature: !!req.headers.get('x-hub-signature-256'),
+    })
+    return new NextResponse('Forbidden', { status: 403 })
+  }
+
+  let body: any = null
+  try { body = JSON.parse(rawBody) } catch { /* ignore malformed JSON */ }
   if (!body) return NextResponse.json({ received: true })
 
   try {
