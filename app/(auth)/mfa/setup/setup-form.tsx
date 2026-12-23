@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import QRCode from 'qrcode'
 import { Loader2, ShieldCheck } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
@@ -11,8 +12,11 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 
 type Enrolment = { factorId: string; qrSrc: string; secret: string }
 
-function toQrSrc(qr: string) {
-  return qr.startsWith('data:') ? qr : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(qr)}`
+// Draw the QR code ourselves from the otpauth:// URI. The SVG Supabase returns is glued into a
+// data: URL without encoding and has no viewBox, so browsers render it tiny or with seams
+// that phone cameras fail to read. A PNG with a proper quiet zone scans reliably.
+function toQrSrc(otpauthUri: string) {
+  return QRCode.toDataURL(otpauthUri, { errorCorrectionLevel: 'M', margin: 4, width: 280, color: { dark: '#000000', light: '#ffffff' } })
 }
 
 export function MfaSetupForm() {
@@ -43,7 +47,7 @@ export function MfaSetupForm() {
         setError(error?.message ?? 'Could not start two-factor setup. Refresh the page to try again.')
         return
       }
-      setEnrolment({ factorId: data.id, qrSrc: toQrSrc(data.totp.qr_code), secret: data.totp.secret })
+      setEnrolment({ factorId: data.id, qrSrc: await toQrSrc(data.totp.uri), secret: data.totp.secret })
     })()
   }, [supabase])
 
@@ -91,9 +95,9 @@ export function MfaSetupForm() {
               <li>Enter the 6-digit code the app shows.</li>
             </ol>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={enrolment.qrSrc} alt="QR code for your authenticator app" className="mx-auto w-48 h-48 rounded-lg bg-white p-2" />
+            <img src={enrolment.qrSrc} alt="QR code for your authenticator app" width={280} height={280} className="mx-auto w-56 h-56 sm:w-64 sm:h-64 rounded-lg bg-white" />
             <div className="space-y-1">
-              <Label htmlFor="secret">Setup key</Label>
+              <Label htmlFor="secret">Can&apos;t scan? Enter this setup key in the app (time-based)</Label>
               <Input id="secret" readOnly value={enrolment.secret} className="font-mono text-xs" onFocus={(e) => e.currentTarget.select()} />
             </div>
             <form onSubmit={onVerify} className="space-y-3">
