@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createServiceRoleClient } from '@/lib/supabase/server'
-import { claimMipsPayment, toMipsOrderId, type MipsEnvironment } from '@/lib/mips'
+import type { MipsEnvironment } from '@/lib/mips'
+import { claimRenewal, UNKNOWN_OUTCOME_MESSAGE } from '@/lib/renewal-claim'
 import { getMonthDateRange } from '@/lib/subscription-billing'
 import { sendMetaPurchase } from '@/lib/meta-capi'
-import crypto from 'crypto'
 
 // POST /api/payment/retry-recurring
 // Lets a student manually re-attempt a recurring live charge that previously failed
@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'This order is not a recurring live subscription.' }, { status: 400 })
     }
 
-    const { validFrom, validUntil } = getMonthDateRange(livePkg.month, livePkg.year)
+    const { validUntil } = getMonthDateRange(livePkg.month, livePkg.year)
     const muToday = new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString().split('T')[0] // Mauritius (UTC+4)
     if (validUntil && validUntil < muToday) {
       return NextResponse.json(
@@ -106,72 +106,39 @@ export async function POST(req: NextRequest) {
       .from('site_settings').select('mips_environment').eq('id', 1).single()
     const env: MipsEnvironment = (settings?.mips_environment as MipsEnvironment) ?? 'test'
 
-    // Fresh id so MIPS doesn't treat the retry as a duplicate of the failed attempt.
-    const claimOrderId = crypto.randomUUID()
-    const result = await claimMipsPayment({
+    // Reuses the previous MIPS order id unless MIPS clearly refused it, so a payment that went
+    // through but was never recorded is recognised instead of being charged again.
+    const result = await claimRenewal({
+      admin,
       env,
-      orderId: claimOrderId,
+      studentId: user.id,
+      pkg: { id: livePkg.id, month: livePkg.month, year: livePkg.year },
+      order: { id: order.id, metadata: order.metadata },
+      idToken: token.id_token,
       amount,
       currency: token.currency ?? order.currency ?? 'MUR',
-      idToken: token.id_token,
+      description: `Live classes (retry) — ${livePkg.month}/${livePkg.year}`,
+      source: 'retry',
     })
 
-    if (result.status === 'SUCCESS') {
-      await (admin as any)
-        .from('student_subscriptions')
-        .upsert({
-          student_id:        user.id,
-          package_id:        livePkg.id,
-          subscription_type: 'live',
-          is_recurring:      true,
-          status:            'active',
-          valid_from:        validFrom,
-          valid_until:       validUntil,
-        }, { onConflict: 'student_id,package_id' })
-
-      // Only the latest paid month should drive future recurring billing.
-      await (admin as any)
-        .from('student_subscriptions')
-        .update({ is_recurring: false, updated_at: new Date().toISOString() })
-        .eq('student_id', user.id)
-        .eq('is_recurring', true)
-        .neq('package_id', livePkg.id)
-
-      // Record the successful payment (for receipts) and mark the old failed order resolved.
-      await (admin as any)
-        .from('mips_orders')
-        .insert({
-          id:                   claimOrderId,
-          student_id:           user.id,
-          order_type:           'live',
-          package_ids:          [livePkg.id],
-          is_recurring:         true,
-          amount,
-          currency:             token.currency ?? order.currency ?? 'MUR',
-          description:          `Live classes (retry) — ${livePkg.month}/${livePkg.year}`,
-          status:               'paid',
-          mips_transaction_id:  toMipsOrderId(claimOrderId),
-          metadata:             { env, claim: true, retry: true },
-        })
-
-      await (admin as any)
-        .from('mips_orders')
-        .update({ metadata: { ...(order.metadata ?? {}), resolved: true, retriedOrderId: claimOrderId }, updated_at: new Date().toISOString() })
-        .eq('id', order.id)
-
-      // A successful retry is its own Purchase — the month wasn't paid for until now.
-      await sendMetaPurchase(admin, claimOrderId).catch((err) =>
+    if (result.outcome === 'paid' || result.outcome === 'already_paid') {
+      // A successful retry is its own Purchase — the month wasn't recorded as paid until now.
+      await sendMetaPurchase(admin, result.paidOrderId).catch((err) =>
         console.error('[payment/retry-recurring] sendMetaPurchase failed:', err)
       )
-
       return NextResponse.json({ ok: true })
     }
 
-    // Still failing — record the latest reason so the student sees why.
-    await (admin as any)
-      .from('mips_orders')
-      .update({ metadata: { ...(order.metadata ?? {}), failureReason: result.reason }, updated_at: new Date().toISOString() })
-      .eq('id', order.id)
+    if (result.outcome === 'previously_settled') {
+      return NextResponse.json(
+        { error: 'This month was already paid for earlier. Please contact us so we can check your access.' },
+        { status: 409 }
+      )
+    }
+
+    if (result.outcome === 'unknown') {
+      return NextResponse.json({ error: `${UNKNOWN_OUTCOME_MESSAGE} Please try again in a few minutes.` }, { status: 502 })
+    }
 
     return NextResponse.json(
       { error: `Payment could not be completed${result.reason ? ` (${result.reason})` : ''}. Please check with your bank and try again.` },
