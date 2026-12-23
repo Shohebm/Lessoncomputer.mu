@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createServiceRoleClient } from '@/lib/supabase/server'
+import { hasAdminMfa, MFA_REQUIRED_ERROR } from '@/lib/admin-mfa'
 
 // POST /api/admin/create-admin  { email, password, fullName }
 // Admin-only. Creates a new user (email pre-confirmed) and promotes them to admin.
@@ -11,6 +12,7 @@ export async function POST(req: NextRequest) {
 
     const { data: me } = await supabase.from('profiles').select('role, can_access_finance').eq('id', user.id).single()
     if ((me as any)?.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    if (!(await hasAdminMfa(supabase))) return NextResponse.json({ error: MFA_REQUIRED_ERROR }, { status: 403 })
 
     const { email, password, fullName, canAccessFinance } = await req.json() as { email?: string; password?: string; fullName?: string; canAccessFinance?: boolean }
     // Only an admin who already has finance access may grant it to a new admin — you can't

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createServiceRoleClient } from '@/lib/supabase/server'
 import { getMonthDateRange } from '@/lib/subscription-billing'
 import { sendMetaPurchase } from '@/lib/meta-capi'
+import { hasAdminMfa, MFA_REQUIRED_ERROR } from '@/lib/admin-mfa'
 
 // Admin-only: manually activate subscriptions for a pending order (e.g. a bank transfer or
 // cash payment reconciled outside MIPS). A failed order was never actually paid — it must be
@@ -13,6 +14,7 @@ export async function POST(req: NextRequest) {
 
   const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).single()
   if ((profile as any)?.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  if (!(await hasAdminMfa(supabase))) return NextResponse.json({ error: MFA_REQUIRED_ERROR }, { status: 403 })
 
   const { orderId } = await req.json() as { orderId: string }
   if (!orderId) return NextResponse.json({ error: 'orderId required' }, { status: 400 })

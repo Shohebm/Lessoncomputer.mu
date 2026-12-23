@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createServiceRoleClient } from '@/lib/supabase/server'
+import { hasAdminMfa } from '@/lib/admin-mfa'
 
 // POST /api/messages/reply  { contactMessageId, body }
 // Posts a reply into a contact_messages thread — usable by both the admin (any thread)
@@ -18,7 +19,8 @@ export async function POST(req: NextRequest) {
   }
 
   const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).single()
-  const isAdmin = profile?.role === 'admin'
+  // Replying as staff needs a two-factor (AAL2) session, like every other admin action.
+  const isAdmin = profile?.role === 'admin' && (await hasAdminMfa(supabase))
 
   const admin = createServiceRoleClient()
 

@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { AdminSidebar } from '@/components/lc/admin-sidebar'
+import { getAdminMfaStatus } from '@/lib/admin-mfa'
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createClient()
@@ -15,6 +16,11 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     .single()
 
   if (profile?.role !== 'admin') redirect('/dashboard')
+
+  // Admins must complete two-factor (TOTP) for this session before seeing the admin area.
+  const mfa = await getAdminMfaStatus(supabase)
+  if (mfa === 'needs_setup') redirect('/mfa/setup')
+  if (mfa === 'needs_verify') redirect('/mfa/verify')
 
   const canAccessFinance = (profile as any)?.can_access_finance === true
 
