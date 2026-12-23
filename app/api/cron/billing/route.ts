@@ -1,27 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceRoleClient } from '@/lib/supabase/server'
-import { claimMipsPayment, toMipsOrderId, type MipsEnvironment } from '@/lib/mips'
+import { toMipsOrderId, type MipsEnvironment } from '@/lib/mips'
+import { claimRenewal, needsRecheck, renewalOrderId } from '@/lib/renewal-claim'
 import { getBillingSettings, getMonthDateRange } from '@/lib/subscription-billing'
 import { sendMetaPurchase } from '@/lib/meta-capi'
-import crypto from 'crypto'
 
 // Allow up to 5 minutes — the loop charges cards sequentially via MIPS.
 export const maxDuration = 300
 export const dynamic = 'force-dynamic'
 
-// Deterministic, idempotent order id for a given student + package + billing period.
-// Re-deriving the same id means a duplicate/overlapping cron run tries to INSERT the
-// same primary key, hits a unique violation, and is skipped instead of charging twice.
-function periodOrderId(studentId: string, packageId: string, year: number, month: number): string {
-  const h = crypto.createHash('sha256').update(`${studentId}:${packageId}:${year}-${month}`).digest('hex')
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`
-}
-
 // GET /api/cron/billing
 // The Vercel cron runs once daily (Hobby plan); this route bills on the configured
 // billing day (Mauritius time) AND on any later day of the month for students not yet
 // billed, so a single failed/missed run no longer skips the whole month. Charging is
-// idempotent per student+package+month (see periodOrderId), so re-runs never double-charge.
+// idempotent per student+package+month (see lib/renewal-claim), so re-runs never double-charge.
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get('authorization')
   const expectedSecret = process.env.CRON_SECRET
@@ -164,10 +156,11 @@ export async function GET(req: NextRequest) {
       continue
     }
 
-    // Idempotent per student+package+month: a duplicate/overlapping run derives the
-    // same id and the INSERT fails with a unique violation, so we skip instead of
-    // charging the card a second time.
-    const claimOrderId = periodOrderId(token.student_id, nextPkg.id, nextYear, nextMonth)
+    // Idempotent per student+package+month: a duplicate/overlapping run derives the same id,
+    // so the INSERT fails with a unique violation instead of charging a second time.
+    const claimOrderId = renewalOrderId(token.student_id, nextPkg.id, nextYear, nextMonth)
+    const description = `Live classes: ${nextPkg.name} (auto-renewal)`
+    let order: { id: string; metadata: any } = { id: claimOrderId, metadata: { env, claim: true, cron: true } }
     const { error: orderError } = await (admin as any)
       .from('mips_orders')
       .insert({
@@ -178,91 +171,68 @@ export async function GET(req: NextRequest) {
         is_recurring:       true,
         amount,
         currency:           token.currency,
-        description:        `Live classes: ${nextPkg.name} (auto-renewal)`,
+        description,
         status:             'pending',
         // Record the MIPS merchant order reference (same shape as interactive payments) so
         // the Payments report shows a Transaction ID for recurring charges too.
         mips_transaction_id: toMipsOrderId(claimOrderId),
-        metadata:           { env, claim: true, cron: true },
+        metadata:           order.metadata,
       })
 
     if (orderError) {
-      // 23505 = unique_violation → this student+package+month was already processed
-      // by an earlier/overlapping run. Skip to avoid a double charge.
-      if ((orderError as any).code === '23505') {
-        results.push({ studentId: token.student_id, status: 'skipped', reason: 'already processed this period' })
-      } else {
+      // 23505 = unique_violation → an earlier/overlapping run already handled this month.
+      if ((orderError as any).code !== '23505') {
         results.push({ studentId: token.student_id, status: 'error', reason: orderError.message })
+        continue
       }
-      continue
+      // Leave it alone unless that run never learned whether the card was charged. Then ask
+      // MIPS again with the same id, which cannot charge twice.
+      const { data: existing } = await (admin as any)
+        .from('mips_orders')
+        .select('id, status, updated_at, metadata')
+        .eq('id', claimOrderId)
+        .maybeSingle()
+      if (!existing || !needsRecheck(existing)) {
+        results.push({ studentId: token.student_id, status: 'skipped', reason: 'already processed this period' })
+        continue
+      }
+      order = { id: existing.id, metadata: existing.metadata }
     }
 
-    try {
-      const claimResult = await claimMipsPayment({
-        env,
-        orderId: claimOrderId,
-        amount,
-        currency: token.currency,
-        idToken: token.id_token,
+    const claimResult = await claimRenewal({
+      admin,
+      env,
+      studentId: token.student_id,
+      pkg: { id: nextPkg.id, month: nextMonth, year: nextYear },
+      order,
+      idToken: token.id_token,
+      amount,
+      currency: token.currency,
+      description,
+      source: 'cron',
+    })
+
+    if (claimResult.outcome === 'paid' || claimResult.outcome === 'already_paid') {
+      // Each monthly auto-charge is its own Purchase (no auto-renewal discount/merge) —
+      // there's no browser session for an off-session charge, so this is the only signal.
+      await sendMetaPurchase(admin, claimResult.paidOrderId).catch((err) =>
+        console.error('[cron/billing] sendMetaPurchase failed:', err)
+      )
+      results.push({
+        studentId: token.student_id,
+        status: 'SUCCESS',
+        ...(claimResult.outcome === 'already_paid' && { reason: 'already paid at MIPS — access restored' }),
       })
-
-      if (claimResult.status === 'SUCCESS') {
+    } else if (claimResult.outcome === 'previously_settled') {
+      results.push({ studentId: token.student_id, status: 'skipped', reason: 'already processed this period' })
+    } else {
+      if (claimResult.outcome === 'refused' && ['DECLINED', 'BLOCKED'].includes(claimResult.reason)) {
         await (admin as any)
-          .from('student_subscriptions')
-          .upsert({
-            student_id:        token.student_id,
-            package_id:        nextPkg.id,
-            subscription_type: 'live',
-            is_recurring:      true,
-            status:            'active',
-            valid_from:        validFrom,
-            valid_until:       validUntil,
-          }, { onConflict: 'student_id,package_id' })
-
-        // Previous months are no longer the active recurring one — clear is_recurring on
-        // every other recurring row (only live subs are ever recurring, so no need to
-        // filter by subscription_type, which may be inconsistent on older rows).
-        await (admin as any)
-          .from('student_subscriptions')
-          .update({ is_recurring: false, updated_at: new Date().toISOString() })
-          .eq('student_id', token.student_id)
-          .eq('is_recurring', true)
-          .neq('package_id', nextPkg.id)
-
-        await (admin as any)
-          .from('mips_orders')
-          .update({ status: 'paid', updated_at: new Date().toISOString() })
-          .eq('id', claimOrderId)
-
-        // Each monthly auto-charge is its own Purchase (no auto-renewal discount/merge) —
-        // there's no browser session for an off-session charge, so this is the only signal.
-        await sendMetaPurchase(admin, claimOrderId).catch((err) =>
-          console.error('[cron/billing] sendMetaPurchase failed:', err)
-        )
-
-        results.push({ studentId: token.student_id, status: 'SUCCESS' })
-      } else {
-        // Record the failure with its reason so admin & student can see why.
-        await (admin as any)
-          .from('mips_orders')
-          .update({ status: 'failed', metadata: { env, claim: true, cron: true, failureReason: claimResult.reason }, updated_at: new Date().toISOString() })
-          .eq('id', claimOrderId)
-
-        if (['DECLINED', 'BLOCKED'].includes(claimResult.reason)) {
-          await (admin as any)
-            .from('student_payment_tokens')
-            .update({ is_active: false, updated_at: new Date().toISOString() })
-            .eq('id', token.id)
-        }
-
-        results.push({ studentId: token.student_id, status: claimResult.status, reason: claimResult.reason })
+          .from('student_payment_tokens')
+          .update({ is_active: false, updated_at: new Date().toISOString() })
+          .eq('id', token.id)
       }
-    } catch (err) {
-      await (admin as any)
-        .from('mips_orders')
-        .update({ status: 'failed', metadata: { env, claim: true, cron: true, failureReason: String(err) }, updated_at: new Date().toISOString() })
-        .eq('id', claimOrderId)
-      results.push({ studentId: token.student_id, status: 'error', reason: String(err) })
+      results.push({ studentId: token.student_id, status: claimResult.outcome, reason: claimResult.reason })
     }
   }
 
