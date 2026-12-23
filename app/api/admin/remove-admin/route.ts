@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createServiceRoleClient } from '@/lib/supabase/server'
+import { hasAdminMfa, MFA_REQUIRED_ERROR } from '@/lib/admin-mfa'
 
 // POST /api/admin/remove-admin  { adminId }
 // Admin-only. Revokes another administrator's admin access by demoting them to a regular
@@ -14,6 +15,7 @@ export async function POST(req: NextRequest) {
 
     const { data: me } = await supabase.from('profiles').select('role').eq('id', user.id).single()
     if ((me as any)?.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    if (!(await hasAdminMfa(supabase))) return NextResponse.json({ error: MFA_REQUIRED_ERROR }, { status: 403 })
 
     // Only the FIRST (original) admin may remove other admins — admins added afterwards can't.
     const admin = createServiceRoleClient()

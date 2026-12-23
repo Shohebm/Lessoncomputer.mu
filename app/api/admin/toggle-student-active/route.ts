@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createServiceRoleClient } from '@/lib/supabase/server'
+import { hasAdminMfa, MFA_REQUIRED_ERROR } from '@/lib/admin-mfa'
 
 // POST /api/admin/toggle-student-active  { studentId, isActive }
 // Admin-only. Activates/deactivates a student. Students have no RLS policy allowing
@@ -13,6 +14,7 @@ export async function POST(req: NextRequest) {
 
     const { data: me } = await supabase.from('profiles').select('role').eq('id', user.id).single()
     if ((me as any)?.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    if (!(await hasAdminMfa(supabase))) return NextResponse.json({ error: MFA_REQUIRED_ERROR }, { status: 403 })
 
     const { studentId, isActive } = await req.json() as { studentId: string; isActive: boolean }
     if (!studentId || typeof isActive !== 'boolean') {
