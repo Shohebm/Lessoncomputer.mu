@@ -143,8 +143,30 @@ export function Header({ user, grades, hasBanner = false }: HeaderProps) {
 
       {/* Mobile menu */}
       {mobileOpen && (
-        <div className="md:hidden border-t border-border bg-card animate-scale-fade-in">
-          <div className="px-5 py-5 space-y-1">
+        <div className={`md:hidden flex flex-col border-t border-border bg-card animate-scale-fade-in ${hasBanner ? 'max-h-[calc(100dvh-105px)]' : 'max-h-[calc(100dvh-73px)]'}`}>
+          {/* Kept above the scrolling links: at the bottom, a long course list or the cookie banner hides it. */}
+          <div className="shrink-0 border-b border-border px-5 py-3 flex gap-2">
+            {user ? (
+              <>
+                <Button asChild size="sm" className="flex-1 rounded-full bg-foreground text-background hover:bg-foreground/90">
+                  <Link href={user.role === 'admin' ? '/admin' : '/dashboard'} onClick={() => setMobileOpen(false)}>Dashboard</Link>
+                </Button>
+                <Button variant="outline" size="sm" onClick={handleSignOut} className="rounded-full">
+                  <LogOut className="w-4 h-4" />
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button variant="outline" size="sm" asChild className="flex-1 rounded-full">
+                  <Link href="/login" onClick={() => setMobileOpen(false)}>Sign in</Link>
+                </Button>
+                <Button size="sm" asChild className="flex-1 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 font-semibold">
+                  <Link href="/register" onClick={() => setMobileOpen(false)}>Get Started</Link>
+                </Button>
+              </>
+            )}
+          </div>
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-1">
             {[{ label: 'Home', href: '/' }, { label: 'About', href: '/about' }, { label: 'Blog', href: '/blog' }, { label: 'Contact', href: '/contact' }].map((item) => (
               <Link key={item.href} href={item.href} className="block px-3 py-2.5 text-sm font-medium hover:bg-secondary rounded-xl lc-transition" onClick={() => setMobileOpen(false)}>
                 {item.label}
@@ -170,27 +192,6 @@ export function Header({ user, grades, hasBanner = false }: HeaderProps) {
                 ))}
               </>
             )}
-            <div className="border-t border-border my-3 pt-3 flex gap-2">
-              {user ? (
-                <>
-                  <Button asChild size="sm" className="flex-1 rounded-full bg-foreground text-background hover:bg-foreground/90">
-                    <Link href={user.role === 'admin' ? '/admin' : '/dashboard'} onClick={() => setMobileOpen(false)}>Dashboard</Link>
-                  </Button>
-                  <Button variant="outline" size="sm" onClick={handleSignOut} className="rounded-full">
-                    <LogOut className="w-4 h-4" />
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <Button variant="outline" size="sm" asChild className="flex-1 rounded-full">
-                    <Link href="/login" onClick={() => setMobileOpen(false)}>Sign in</Link>
-                  </Button>
-                  <Button size="sm" asChild className="flex-1 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 font-semibold">
-                    <Link href="/register" onClick={() => setMobileOpen(false)}>Get Started</Link>
-                  </Button>
-                </>
-              )}
-            </div>
           </div>
         </div>
       )}

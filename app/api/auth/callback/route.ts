@@ -76,5 +76,8 @@ export async function GET(request: Request) {
     }
   }
 
+  // Usually the link was opened in a different browser from the one that requested it, or it
+  // has expired. For a password reset, the reset page explains that and offers a new link.
+  if (next === '/reset-password') return NextResponse.redirect(`${origin}/reset-password`)
   return NextResponse.redirect(`${origin}/login?error=auth_callback_failed`)
 }
