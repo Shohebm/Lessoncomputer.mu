@@ -10,6 +10,7 @@ import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Switch } from '@/components/ui/switch'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -100,6 +101,12 @@ export default function AdminStudentsPage() {
   const [page, setPage] = useState(1)
   const PAGE_SIZE = 25
 
+  // Bulk delete
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [bulkOpen, setBulkOpen] = useState(false)
+  const [bulkConfirm, setBulkConfirm] = useState('')
+  const [bulkDone, setBulkDone] = useState<number | null>(null) // null = not running
+
   // Dialog state
   const [subStudent, setSubStudent] = useState<Student | null>(null)
   const [dialogTab, setDialogTab] = useState('details')
@@ -157,7 +164,8 @@ export default function AdminStudentsPage() {
   }
 
   useEffect(() => { load() }, [])
-  useEffect(() => { setPage(1) }, [gradeFilter, search])
+  // Changing the filter clears the selection, so nobody hidden from view can be deleted.
+  useEffect(() => { setPage(1); setSelected(new Set()) }, [gradeFilter, search])
 
   async function toggleActive(student: Student) {
     const newValue = !student.is_active
@@ -178,8 +186,53 @@ export default function AdminStudentsPage() {
     }
   }
 
+  function toggleSelected(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
+  }
+
+  // Deletes one student at a time through the same admin route as the single delete, a few in
+  // parallel. Anyone who could not be deleted stays selected so it can be tried again.
+  async function deleteSelected() {
+    const queue = [...selected]
+    const failed: string[] = []
+    let deleted = 0
+    let stopReason: string | null = null
+    setBulkDone(0)
+
+    async function worker() {
+      while (queue.length > 0 && !stopReason) {
+        const studentId = queue.shift()!
+        try {
+          const res = await fetch('/api/admin/delete-student', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ studentId }),
+          })
+          const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string }
+          if (res.ok && data.ok) { deleted++; setBulkDone(deleted); continue }
+          // Signed out or two-factor expired: every other request would fail too.
+          if (res.status === 401 || res.status === 403) stopReason = data.error ?? 'Not authorised'
+        } catch { /* counted as failed below */ }
+        failed.push(studentId)
+      }
+    }
+    await Promise.all([worker(), worker(), worker()])
+
+    const remaining = [...failed, ...queue]
+    if (remaining.length === 0) toast.success(`${deleted} student${deleted === 1 ? '' : 's'} deleted`)
+    else toast.error(`${deleted} deleted, ${remaining.length} not deleted. ${stopReason ?? 'Please try again.'}`)
+    setSelected(new Set(remaining))
+    setBulkDone(null)
+    setBulkOpen(false)
+    load()
+  }
+
   async function deleteStudent(id: string, name: string | null) {
-    if (!confirm(`Permanently delete ${name ?? 'this student'}? This removes their account, subscriptions and payment history and cannot be undone. (To keep records, use Deactivate instead.)`)) return
+    if (!confirm(`Permanently delete ${name ?? 'this student'}? This removes their account, subscriptions, attendance and saved card, and cannot be undone. Payment records are kept without the student's name. (To keep the account, use Deactivate instead.)`)) return
     // Admins have no RLS policy to delete a profile, so a direct client delete silently
     // no-ops — go through a service-role admin route.
     try {
@@ -191,6 +244,7 @@ export default function AdminStudentsPage() {
       const data = await res.json().catch(() => ({})) as { ok?: boolean; error?: string }
       if (!res.ok || !data.ok) { toast.error(data.error ?? 'Could not delete the student.'); return }
       toast.success('Student deleted')
+      setSelected((prev) => new Set([...prev].filter((x) => x !== id)))
       load()
     } catch {
       toast.error('Network error. Please try again.')
@@ -314,6 +368,8 @@ export default function AdminStudentsPage() {
     return sortDir === 'asc' ? cmp : -cmp
   })
 
+  const allSelected = filtered.length > 0 && filtered.every((s) => selected.has(s.id))
+
   const totalPages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE))
   const currentPage = Math.min(page, totalPages)
   const paginated = sorted.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
@@ -422,6 +478,41 @@ export default function AdminStudentsPage() {
         <Input placeholder="Search by name or phone…" value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9" />
       </div>
 
+      {selected.size > 0 && (
+        <div className="flex items-center gap-2 flex-wrap mb-4 px-4 py-2.5 rounded-xl border border-border bg-muted/30">
+          <span className="text-sm font-medium mr-auto">{selected.size} of {filtered.length} selected</span>
+          <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())}>Clear</Button>
+          <Button variant="destructive" size="sm" onClick={() => { setBulkConfirm(''); setBulkOpen(true) }}>
+            <Trash2 className="w-3.5 h-3.5 mr-1.5" /> Delete selected
+          </Button>
+        </div>
+      )}
+
+      {/* Can't be closed while deleting, so progress stays visible. */}
+      <Dialog open={bulkOpen} onOpenChange={(open) => { if (bulkDone === null) setBulkOpen(open) }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Delete {selected.size} student{selected.size === 1 ? '' : 's'}?</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            This permanently removes their accounts, subscriptions, attendance and saved cards. It cannot be undone.
+            Payment records are kept without the students&apos; names.
+          </p>
+          <div className="space-y-2">
+            <Label htmlFor="bulk-confirm">Type DELETE to confirm</Label>
+            <Input id="bulk-confirm" autoComplete="off" value={bulkConfirm} disabled={bulkDone !== null} onChange={(e) => setBulkConfirm(e.target.value)} />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" disabled={bulkDone !== null} onClick={() => setBulkOpen(false)}>Cancel</Button>
+            <Button variant="destructive" disabled={bulkConfirm.trim() !== 'DELETE' || bulkDone !== null} onClick={deleteSelected}>
+              {bulkDone !== null
+                ? <><Loader2 className="w-4 h-4 animate-spin mr-2" /> Deleted {bulkDone} of {selected.size}…</>
+                : `Delete ${selected.size} student${selected.size === 1 ? '' : 's'}`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {loading ? (
         <div className="flex justify-center py-12"><Loader2 className="w-6 h-6 animate-spin text-muted-foreground" /></div>
       ) : (
@@ -432,6 +523,13 @@ export default function AdminStudentsPage() {
               <table className="w-full text-sm min-w-[500px]">
                 <thead className="bg-muted/30 border-b border-border/60">
                   <tr>
+                    <th className="w-10 pl-4 py-3 text-left">
+                      <Checkbox
+                        aria-label={`Select all ${filtered.length} students`}
+                        checked={allSelected ? true : selected.size > 0 ? 'indeterminate' : false}
+                        onCheckedChange={() => setSelected(allSelected ? new Set() : new Set(filtered.map((s) => s.id)))}
+                      />
+                    </th>
                     <th className="text-left px-4 py-3 font-medium text-muted-foreground">
                       <button onClick={() => toggleSort('name')} className="inline-flex items-center gap-1 hover:text-foreground transition-colors">
                         Student {sortIcon('name')}
@@ -455,6 +553,13 @@ export default function AdminStudentsPage() {
                 <tbody className="divide-y divide-border/40">
                   {paginated.map((s) => (
                     <tr key={s.id} className={`hover:bg-muted/20 transition-colors ${!s.is_active ? 'opacity-60' : ''}`}>
+                      <td className="w-10 pl-4 py-3">
+                        <Checkbox
+                          aria-label={`Select ${s.full_name ?? 'unnamed student'}`}
+                          checked={selected.has(s.id)}
+                          onCheckedChange={() => toggleSelected(s.id)}
+                        />
+                      </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3">
                           <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center text-primary font-semibold text-xs shrink-0">

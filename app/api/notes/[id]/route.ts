@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import { NextResponse } from 'next/server'
+import { NOTES_NOTICE, NOTES_PRINT_BLOCK_CSS } from '@/lib/notes-protection'
 
 interface RouteProps {
   params: Promise<{ id: string }>
@@ -124,9 +125,12 @@ export async function GET(request: Request, { params }: RouteProps) {
       th { background: #222; }
       pre, code { background: #222; }
     }
+    .notes-notice { font-size: 0.8rem; opacity: 0.7; margin: 0; }
+    ${NOTES_PRINT_BLOCK_CSS}
   </style>
 </head>
 <body>
+  <p class="notes-notice">${NOTES_NOTICE}</p>
   <h1>${escapeHtml(note.title ?? '')}</h1>
   ${html}
 </body>

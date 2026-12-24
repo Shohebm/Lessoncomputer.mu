@@ -11,7 +11,8 @@ export function TeacherSection() {
           <img
             src="/Teacher.png"
             alt="Mr Muddhoo Shoheb, Cambridge Computer Science teacher"
-            className="w-full h-72 sm:w-72 sm:h-auto object-cover shrink-0"
+            // On phones show the whole portrait (cropping cut off the head); the background matches the photo.
+            className="w-full h-80 object-contain bg-[#f7f7f7] sm:w-72 sm:h-auto sm:object-cover sm:bg-transparent shrink-0"
           />
           <div className="p-6 sm:p-10 text-center sm:text-left">
             <p className="text-xs font-semibold tracking-[0.15em] text-primary uppercase mb-2">Meet Your Teacher</p>
