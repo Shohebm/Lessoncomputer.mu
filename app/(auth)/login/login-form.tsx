@@ -74,6 +74,11 @@ export function LoginForm() {
       <CardHeader className="text-center">
         <CardTitle className="text-2xl font-bold">Welcome back</CardTitle>
         <CardDescription>Sign in to watch your lessons and join your live classes.</CardDescription>
+        {errorParam === 'auth_callback_failed' && (
+          <p className="mt-2 text-sm bg-secondary rounded-lg px-3 py-2">
+            We couldn&apos;t sign you in automatically. If you just confirmed your email, sign in below.
+          </p>
+        )}
         {errorParam === 'account_suspended' && (
           <p className="mt-2 text-sm text-destructive bg-destructive/10 rounded-lg px-3 py-2">
             Your account has been suspended. Please contact support.
