@@ -4,6 +4,7 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import { ArrowLeft, BookOpen } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { NOTES_NOTICE, NOTES_PRINT_BLOCK_CSS } from '@/lib/notes-protection'
 
 interface PageProps {
   params: Promise<{ id: string }>
@@ -58,6 +59,7 @@ export default async function RevisionNotePage({ params, searchParams }: PagePro
 
   return (
     <div className="min-h-screen bg-background">
+      <style dangerouslySetInnerHTML={{ __html: NOTES_PRINT_BLOCK_CSS }} />
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6">
         {/* Back */}
         <Link
@@ -85,6 +87,7 @@ export default async function RevisionNotePage({ params, searchParams }: PagePro
             )}
           </div>
           <h1 className="text-2xl font-bold">{note.title}</h1>
+          <p className="text-xs text-muted-foreground mt-1">{NOTES_NOTICE}</p>
         </div>
 
         {/* Content */}

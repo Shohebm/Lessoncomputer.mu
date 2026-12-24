@@ -98,7 +98,7 @@ export default async function HomePage() {
       <TrustBadges />
 
       {/* 4. Stats bar */}
-      <StatsSection />
+      <StatsSection gradeCount={grades?.length ?? 0} />
 
       {/* 5. Grade grid — "the boxes" like Boty product grid */}
       <GradesSection grades={grades ?? undefined} />
