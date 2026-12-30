@@ -1,5 +1,6 @@
 'use client'
 
+import { tuitionOrder } from '@/lib/tuition-order'
 import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
 import {
@@ -51,7 +52,7 @@ interface VideoRow {
 }
 
 interface DocumentRow {
-  order_index: number
+  order_index?: number
   id: string
   title: string
   grade_id: string
@@ -61,7 +62,7 @@ interface DocumentRow {
 }
 
 interface NoteRow {
-  order_index: number
+  order_index?: number
   id: string
   title: string
   grade_id: string
@@ -102,8 +103,8 @@ export default function AdminVideosPage() {
     const supabase = createClient()
     const [
       { data: videoData },
-      { data: documentData },
-      { data: noteData },
+      { data: documentData, error: documentError },
+      { data: noteData, error: noteError },
       { data: gradeData },
       { data: chapterData },
       { data: pkgData },
@@ -112,14 +113,10 @@ export default function AdminVideosPage() {
         .from('videos')
         .select('id, title, grade_id, chapter_id, is_free, is_demo, is_published, duration_minutes, order_index, grade:grades(id,name,color), chapter:chapters(id,grade_id,title,order_index)')
         .order('order_index').order('created_at').order('id'),
-      supabase
-        .from('documents')
-        .select('id, title, grade_id, chapter_id, file_name, is_published, order_index')
-        .order('order_index').order('created_at', { ascending: false }).order('id'),
-      (supabase as any)
-        .from('revision_notes')
-        .select('id, title, grade_id, chapter_id, is_published, order_index')
-        .order('order_index').order('created_at', { ascending: false }).order('id'),
+      tuitionOrder(ordered => (supabase as any).from('documents')
+        .select('id, title, grade_id, chapter_id, file_name, is_published' + (ordered ? ', order_index' : ''))),
+      tuitionOrder(ordered => (supabase as any).from('revision_notes')
+        .select('id, title, grade_id, chapter_id, is_published' + (ordered ? ', order_index' : ''))),
       supabase.from('grades').select('id,name,color').eq('is_active', true).order('order_index'),
       supabase.from('chapters').select('id,grade_id,title,order_index').order('order_index'),
       supabase.from('subscription_packages')
@@ -129,8 +126,10 @@ export default function AdminVideosPage() {
         .order('month', { ascending: true }),
     ])
     setVideos((videoData ?? []) as VideoRow[])
-    setDocuments((documentData ?? []) as DocumentRow[])
-    setNotes((noteData ?? []) as NoteRow[])
+    if (documentError) toast.error('Could not load documents. Please refresh the page.')
+    else setDocuments(documentData ?? [])
+    if (noteError) toast.error('Could not load revision notes. Please refresh the page.')
+    else setNotes(noteData ?? [])
     setGrades(gradeData ?? [])
     setChapters(chapterData ?? [])
     // Start with every folder collapsed so the page opens tidy; the admin expands what they need.
@@ -189,7 +188,7 @@ export default function AdminVideosPage() {
     setReordering(true)
     const kind = { video: 'videos', document: 'documents', note: 'revision_notes' }[item.type]
     const positions = new Map(ids.map((id, index) => [id, index]))
-    function apply<T extends { id: string; order_index: number }>(rows: T[]) {
+    function apply<T extends { id: string; order_index?: number }>(rows: T[]) {
       return rows.map(row => ({ ...row, order_index: positions.get(row.id) ?? row.order_index }))
     }
     try {
@@ -233,11 +232,11 @@ export default function AdminVideosPage() {
       .map((v): ContentItem => ({ type: 'video', data: v }))
     const docs = filteredDocuments
       .filter((d) => d.grade_id === gradeId && d.chapter_id === chapterId)
-      .sort((a, b) => a.order_index - b.order_index)
+      .sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0))
       .map((d): ContentItem => ({ type: 'document', data: d }))
     const nts = filteredNotes
       .filter((n) => n.grade_id === gradeId && n.chapter_id === chapterId)
-      .sort((a, b) => a.order_index - b.order_index)
+      .sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0))
       .map((n): ContentItem => ({ type: 'note', data: n }))
     return [...vids, ...docs, ...nts]
   }
@@ -464,6 +463,7 @@ function ContentTable({
   pkgInfos: PkgInfo[]
 }) {
   function arrows(item: ContentItem) {
+    if (item.data.order_index == null) return null
     const ids = items.filter(i => i.type === item.type).map(i => i.data.id)
     const index = ids.indexOf(item.data.id)
     return (

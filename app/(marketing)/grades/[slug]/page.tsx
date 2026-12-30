@@ -1,3 +1,4 @@
+import { tuitionOrder } from '@/lib/tuition-order'
 import type { Grade } from '@/lib/types/database'
 import { notFound } from 'next/navigation'
 import { JsonLd } from '@/components/lc/json-ld'
@@ -108,12 +109,11 @@ export default async function GradePage({ params, searchParams }: PageProps) {
   ] = await Promise.all([
     // Catalogue view: lists every published video WITHOUT streamable_url (paid stream
     // URLs must never reach the browser). Demo URLs are fetched separately below.
-    supabase
+    tuitionOrder(() => (supabase as any)
       .from('videos_catalogue')
       .select('*')
       .eq('grade_id', grade.id)
-      .eq('is_published', true)
-      .order('order_index').order('created_at').order('id'),
+      .eq('is_published', true), true),
     // Catalogue view: schedule/title only, no meet_url / streamable_replay_url.
     supabase
       .from('live_classes_catalogue')
@@ -134,15 +134,13 @@ export default async function GradePage({ params, searchParams }: PageProps) {
       .eq('is_active', true)
       .or('package_type.eq.video,package_type.is.null')
       .order('name', { ascending: true }),
-    supabase
+    tuitionOrder(() => (supabase as any)
       .from('documents')
       .select('id, title, description, chapter_id, file_url, file_name')
       .eq('grade_id', grade.id)
-      .eq('is_published', true)
-      .order('order_index').order('created_at', { ascending: false }).order('id'),
-    (supabase as any).from('revision_notes').select('id, title, chapter_id')
-      .eq('grade_id', grade.id).eq('is_published', true)
-      .order('order_index').order('created_at', { ascending: false }).order('id'),
+      .eq('is_published', true)),
+    tuitionOrder(() => (supabase as any).from('revision_notes').select('id, title, chapter_id')
+      .eq('grade_id', grade.id).eq('is_published', true)),
     (supabase as any).from('tuition_counts').select('chapter_id, videos, documents, notes')
       .eq('grade_id', grade.id).eq('grade_total', false).not('chapter_id', 'is', null),
     supabase
