@@ -1,3 +1,4 @@
+import { mauritiusToday, playableChapterIds } from '@/lib/video-access'
 import { tuitionOrder } from '@/lib/tuition-order'
 import type { Grade } from '@/lib/types/database'
 import { notFound } from 'next/navigation'
@@ -175,6 +176,7 @@ export default async function GradePage({ params, searchParams }: PageProps) {
       .maybeSingle(),
   ])
 
+  let unlockedChapters: string[] = []
   let subscribedVideoPackageIds: string[] = []
   let subscribedLivePackageIds: string[] = []
   let isLiveSubscribed = false
@@ -183,14 +185,15 @@ export default async function GradePage({ params, searchParams }: PageProps) {
   let restorableSubscriptionId: string | null = null
 
   if (user) {
-    const today = new Date().toISOString().split('T')[0]!
+    const today = mauritiusToday()
     // No date filter — we need all active subs including upcoming ones for the recurring check
-    const { data: subs } = await supabase
-      .from('student_subscriptions')
-      .select('id, package_id, is_recurring, valid_from, valid_until')
-      .eq('student_id', user.id)
-      .eq('status', 'active')
-      .not('package_id', 'is', null)
+    const [{ data: subs }, { data: profile }] = await Promise.all([
+      (supabase as any).from('student_subscriptions')
+        .select('id, package_id, is_recurring, valid_from, valid_until, subscription_type, package:subscription_packages(package_type)')
+        .eq('student_id', user.id).eq('status', 'active').not('package_id', 'is', null),
+      (supabase as any).from('profiles').select('is_active').eq('id', user.id).single(),
+    ])
+    unlockedChapters = await playableChapterIds(supabase, subs ?? [], profile?.is_active === true)
 
     const videoPackageIds = new Set((rawPackages ?? []).map((p: any) => p.id))
     const pastLiveIds = new Set((pastLivePackages ?? []).map((p: any) => p.id))
@@ -577,6 +580,7 @@ export default async function GradePage({ params, searchParams }: PageProps) {
           <GradePageContent
             packages={packages}
             chapters={chapters ?? []}
+            unlockedChapters={unlockedChapters}
             videosByChapter={videosByChapter}
             documentsByChapter={documentsByChapter}
             notesByChapter={notesByChapter}

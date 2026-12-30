@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { VideoCard } from '@/components/lc/video-card'
+import { VideoCard, type CardVideo } from '@/components/lc/video-card'
 import { BuySubscribeDialog } from '@/components/lc/buy-subscribe-dialog'
 import { TrackedBuyLink } from '@/components/lc/tracked-buy-link'
 import { usePrice } from '@/components/lc/currency-provider'
@@ -23,11 +23,9 @@ interface Chapter {
   order_index: number
 }
 
-interface VideoRow {
-  id: string
-  title: string
+interface VideoRow extends CardVideo {
   chapter_id: string | null
-  [key: string]: any
+  streamable_url?: string | null
 }
 
 interface DocumentRow {
@@ -49,6 +47,7 @@ interface SubscriptionPackage {
 }
 
 interface Props {
+  unlockedChapters: string[]
   packages: SubscriptionPackage[]
   chapters: Chapter[]
   videosByChapter: Record<string, VideoRow[]>
@@ -72,6 +71,7 @@ interface Props {
 }
 
 export function GradePageContent({
+  unlockedChapters,
   packages,
   chapters,
   videosByChapter,
@@ -103,6 +103,7 @@ export function GradePageContent({
     setOpenChapters((prev) => ({ ...prev, [key]: !prev[key] }))
   }
 
+  const unlocked = new Set(unlockedChapters)
   const subscribedSet = new Set(subscribedVideoPackageIds)
 
   const dialogPackageList = packages.map((p) => ({
@@ -130,7 +131,7 @@ export function GradePageContent({
         )}
         {chVideos.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 mb-4">
-            {chVideos.map((v) => <VideoCard key={v.id} video={v} />)}
+            {chVideos.map((v) => <VideoCard key={v.id} video={v} owned={unlocked.has(ch.id)} />)}
           </div>
         )}
         {chDocs.length > 0 && (
@@ -265,7 +266,7 @@ export function GradePageContent({
                   const chVideos = videosByChapter[ch.id] ?? []
                   const chDocs = documentsByChapter[ch.id] ?? []
                   const demoVideos = chVideos.filter((v) => v.is_demo)
-                  const canAccess = isSubscribed
+                  const canAccess = unlocked.has(ch.id)
                   const itemCount = chapterCounts(ch.id).items
 
                   return (
