@@ -24,7 +24,7 @@ export function OnboardingForm({ grades, initialName }: { grades: { id: string; 
 
   async function save() {
     if (saving) return
-    if (!gradeId) { toast.error('Please select what you are studying'); return }
+    if (!gradeId) { toast.error('Please select a course.'); return }
     if (!country) { toast.error('Please select your country'); return }
     if (country === 'Other' && !countryOther.trim()) { toast.error('Please tell us your country'); return }
     if (!referralSource) { toast.error('Please tell us how you heard about us'); return }
@@ -63,9 +63,9 @@ export function OnboardingForm({ grades, initialName }: { grades: { id: string; 
         <Input id="ob-name" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Your name" />
       </div>
       <div className="space-y-2">
-        <Label>What are you studying?</Label>
+        <Label htmlFor="signup-course">Which course you want to study? <span aria-hidden="true" className="text-destructive">*</span></Label>
         <Select onValueChange={setGradeId}>
-          <SelectTrigger><SelectValue placeholder="Select your course" /></SelectTrigger>
+          <SelectTrigger id="signup-course" aria-required="true"><SelectValue placeholder="Select your course" /></SelectTrigger>
           <SelectContent>
             {grades.map((g) => <SelectItem key={g.id} value={g.id}>{g.name}</SelectItem>)}
           </SelectContent>

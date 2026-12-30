@@ -24,7 +24,7 @@ import { COUNTRIES } from '@/lib/countries'
 const schema = z.object({
   fullName: z.string().min(2, 'Name must be at least 2 characters'),
   email: z.string().email('Please enter a valid email'),
-  grade_id: z.string().min(1, 'Please select what you are studying'),
+  grade_id: z.string().trim().min(1, 'Please select a course.'),
   country: z.string().min(1, 'Please select your country'),
   country_other: z.string().optional(),
   referral_source: z.string().min(1, 'Please tell us how you heard about us'),
@@ -57,6 +57,7 @@ export function RegisterForm({ grades }: RegisterFormProps) {
 
   const { register, handleSubmit, setValue, watch, formState: { errors } } = useForm<FormData>({
     resolver: zodResolver(schema),
+    defaultValues: { grade_id: '' },
   })
 
   async function onSubmit(data: FormData) {
@@ -193,9 +194,10 @@ export function RegisterForm({ grades }: RegisterFormProps) {
           </div>
 
           <div className="space-y-2">
-            <Label>What are you studying?</Label>
-            <Select onValueChange={(v) => setValue('grade_id', v)}>
-              <SelectTrigger>
+            <Label htmlFor="signup-course">Which course you want to study? <span aria-hidden="true" className="text-destructive">*</span></Label>
+            <Select onValueChange={(v) => setValue('grade_id', v, { shouldValidate: true })}>
+              <SelectTrigger id="signup-course" aria-required="true" aria-invalid={!!errors.grade_id}
+                aria-describedby={errors.grade_id ? 'signup-course-error' : undefined}>
                 <SelectValue placeholder="Select your course" />
               </SelectTrigger>
               <SelectContent>
@@ -204,7 +206,7 @@ export function RegisterForm({ grades }: RegisterFormProps) {
                 ))}
               </SelectContent>
             </Select>
-            {errors.grade_id && <p className="text-xs text-destructive">{errors.grade_id.message}</p>}
+            {errors.grade_id && <p id="signup-course-error" role="alert" className="text-xs text-destructive">{errors.grade_id.message}</p>}
           </div>
 
           <div className="space-y-2">
