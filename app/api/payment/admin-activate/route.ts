@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
 
   const { data: orderRaw } = await (admin as any)
     .from('mips_orders')
-    .select('id, student_id, order_type, package_ids, is_recurring, status')
+    .select('*')
     .eq('id', orderId)
     .single()
 
@@ -32,6 +32,8 @@ export async function POST(req: NextRequest) {
   if (orderRaw.status !== 'pending') {
     return NextResponse.json({ error: `Only pending orders can be manually activated (this order is ${orderRaw.status}).` }, { status: 400 })
   }
+
+  if (orderRaw.renewal_for) return NextResponse.json({ error: 'Complete the price change through MIPS from Orders and Subscriptions.' }, { status: 409 })
 
   // Resolve valid_from/valid_until for live packages
   const { data: pkgRows } = await (admin as any)

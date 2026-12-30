@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
     // Load the failed order and verify it belongs to the caller.
     const { data: order } = await (admin as any)
       .from('mips_orders')
-      .select('id, student_id, package_ids, currency, status, is_recurring, metadata')
+      .select('*')
       .eq('id', orderId)
       .single()
 
@@ -32,6 +32,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Order not found' }, { status: 404 })
     }
     if (order.status === 'paid') return NextResponse.json({ ok: true }) // nothing to retry
+
+    if (order.renewal_for) return NextResponse.json({ error: 'Complete the price change through MIPS from Orders and Subscriptions.' }, { status: 409 })
 
     // Identify the recurring live_month package this order was for.
     const { data: pkgs } = await (admin as any)
@@ -66,6 +68,13 @@ export async function POST(req: NextRequest) {
         .update({ metadata: { ...(order.metadata ?? {}), resolved: true }, updated_at: new Date().toISOString() })
         .eq('id', order.id)
       return NextResponse.json({ ok: true, alreadyActive: true })
+    }
+
+    const { data: pending, error: pendingError } = await (admin as any).from('mips_orders')
+      .select('id').eq('student_id', user.id).eq('status', 'pending')
+      .contains('package_ids', [livePkg.id]).limit(1)
+    if (pendingError || pending?.length) {
+      return NextResponse.json({ error: 'Check the pending payment before retrying.' }, { status: 409 })
     }
 
     // Stored ODRP token (admin-only under RLS). Reactivate it — a failed charge may

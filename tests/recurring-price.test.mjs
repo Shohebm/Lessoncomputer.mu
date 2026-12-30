@@ -32,3 +32,40 @@ test('apply a grade change to all its students and leave other grades alone', ()
   assert.deepEqual(prices(), [450, 450, 300])
   assert.equal(recurringGrades([...rows, row('1', b)]).get('1'), null)
 })
+
+import { renewalMonth, priceRenewal } from '../lib/price-renewal.ts'
+
+test('prepay only the first unpaid month including across December', () => {
+  const aug = { month: 8, year: 2027 }
+  const sept = { month: 9, year: 2027 }
+  const now = Date.UTC(2027, 7, 15)
+  assert.deepEqual(renewalMonth(aug, [aug], now), sept)
+  assert.deepEqual(renewalMonth(aug, [aug, sept], now), { month: 10, year: 2027 })
+  assert.deepEqual(renewalMonth({ month: 12, year: 2027 }, [], now), { month: 1, year: 2028 })
+  assert.deepEqual(renewalMonth(aug, [], Date.UTC(2027, 8, 30, 21)), { month: 10, year: 2027 })
+})
+
+test('offer a replacement only above an active card limit for one recurring grade', async () => {
+  const grade = { name: 'Grade 10', live_subscription_price: 1200, live_subscription_enabled: true }
+  const data = {
+    student_payment_tokens: { max_amount: 1000, updated_at: 'version' },
+    student_subscriptions: [{ id: 'sub', is_recurring: true, package: { grade, grade_id: 'g', month: 8, year: 2039 } }],
+    subscription_packages: { id: 'next' }
+  }
+  const db = { from(table) {
+    return { select(){return this}, eq(){return this}, maybeSingle(){return this},
+      then(resolve){resolve({data:data[table]})} }
+  }}
+  const offer = await priceRenewal(db,'student')
+  assert.equal(offer.packageId, 'next')
+  assert.equal(offer.amount, 1200)
+  assert.equal(offer.label, 'September 2039')
+  grade.live_subscription_price = 900
+  assert.equal(await priceRenewal(db,'student'), null)
+  grade.live_subscription_price = 1200
+  data.student_subscriptions[0].is_recurring = false
+  assert.equal(await priceRenewal(db,'student'), null)
+  data.student_subscriptions[0].is_recurring = true
+  data.student_payment_tokens = null
+  assert.equal(await priceRenewal(db,'student'), null)
+})

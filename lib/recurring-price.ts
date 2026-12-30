@@ -6,7 +6,7 @@ export function recurringPrice(price: unknown, maximum: unknown) {
     return { amount: 0, issue: 'No recurring price configured for this grade.' }
   }
   if (!Number.isFinite(limit) || limit < amount) {
-    return { amount, issue: 'Card authorisation required. Cancel automatic renewal and subscribe again at the new price.' }
+    return { amount, issue: 'Card authorisation required. Choose “Accept new price & renew” in Orders and Subscriptions.' }
   }
   return { amount, issue: null }
 }

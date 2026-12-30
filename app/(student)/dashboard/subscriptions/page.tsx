@@ -1,4 +1,6 @@
-import { createClient } from '@/lib/supabase/server'
+import { BuySubscribeDialog } from '@/components/lc/buy-subscribe-dialog'
+import { priceRenewal } from '@/lib/price-renewal'
+import { createServiceRoleClient, createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import Link from 'next/link'
@@ -59,17 +61,21 @@ export default async function StudentSubscriptionsPage() {
       .limit(5),
   ])
 
-  const profileGrade = (profileResult.data?.grade as { slug: string; name: string } | null) ?? null
+  const renewal = await priceRenewal(createServiceRoleClient(), user.id).catch((error) => {
+    console.error('Could not load price renewal', error)
+    return null
+  })
+  const profileGrade = ((profileResult.data as { grade: { slug: string; name: string } } | null)?.grade) ?? null
 
   const activeSubs = ((subsResult.data ?? []) as any[]).filter((s) => s.package_id && s.package)
   const paidOrders = (ordersResult.data ?? []) as { id: string; package_ids: string[] }[]
-  const allFailedOrders = (failedResult.data ?? []) as { id: string; description: string | null; amount: number; currency: string; created_at: string; metadata: ({ failureReason?: string; resolved?: boolean } | null); package_ids: string[] | null }[]
+  const allFailedOrders = (failedResult.data ?? []) as { id: string; description: string | null; amount: number; currency: string; created_at: string; metadata: ({ priceRenewal?: unknown; failureReason?: string; resolved?: boolean } | null); package_ids: string[] | null }[]
 
   // Hide a failure once it's been resolved — either retried successfully or the student
   // re-subscribed to that package (so an active subscription now covers it).
   const activePackageIds = new Set(activeSubs.map((s) => s.package_id))
   const failedOrders = allFailedOrders.filter(
-    (o) => !o.metadata?.resolved && !(o.package_ids ?? []).some((pid) => activePackageIds.has(pid))
+    (o) => !o.metadata?.priceRenewal && !o.metadata?.resolved && !(o.package_ids ?? []).some((pid) => activePackageIds.has(pid))
   )
 
   // For each subscription, find its most recent paid order
@@ -137,6 +143,24 @@ export default async function StudentSubscriptionsPage() {
         <h1 className="text-2xl font-bold">My Subscriptions</h1>
         <p className="text-muted-foreground text-sm mt-0.5">Your active and upcoming subscriptions</p>
       </div>
+
+      {renewal && (
+        <section className="mb-6 rounded-xl border border-primary/30 bg-primary/5 p-5 space-y-3">
+          <h2 className="font-semibold">{renewal.gradeName} · Confirm your new monthly price</h2>
+          <p className="text-sm">Your card limit is {formatMoney(renewal.previousLimit)}.
+            The new price is <strong>{formatMoney(renewal.amount)} per month</strong>.</p>
+          {renewal.packageId ? (
+            <>
+              <p className="text-sm">Pay {formatMoney(renewal.amount)} now for {renewal.label} and authorise future monthly payments.
+                We will skip the automatic charge for {renewal.label}. Your paid months stay active.</p>
+              <BuySubscribeDialog priceRenewal isLoggedIn defaultMode="live" videoPackages={[]}
+                gradeName={renewal.gradeName} liveSubscriptionPrice={renewal.amount}
+                liveSubscriptionEnabled liveMonthPackageId={renewal.packageId}
+                liveMonthLabel={renewal.label} triggerLabel="Accept new price & renew" />
+            </>
+          ) : <p className="text-sm">Automatic payments are paused. Return when {renewal.label} opens for enrolment.</p>}
+        </section>
+      )}
 
       {/* Failed recurring payments */}
       {failedOrders.length > 0 && (

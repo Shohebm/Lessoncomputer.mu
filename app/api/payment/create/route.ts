@@ -1,3 +1,4 @@
+import { priceRenewal } from '@/lib/price-renewal'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createServiceRoleClient } from '@/lib/supabase/server'
 import { createMipsPayment, type MipsEnvironment } from '@/lib/mips'
@@ -15,6 +16,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json() as {
       orderType: 'video' | 'live' | 'mixed'
       packageIds: string[]
+      priceRenewal?: boolean
       amount?: number
       description: string
       isRecurring?: boolean
@@ -76,6 +78,13 @@ export async function POST(req: NextRequest) {
     // by the billing cron) — but NOT earlier months. So a student whose recurring sub is for a
     // FUTURE month (e.g. bought next month first) can still buy the CURRENT (or a past) month
     // as a one-off catch-up.
+    const admin = createServiceRoleClient()
+    const renewal = body.priceRenewal === true ? await priceRenewal(admin, user.id) : null
+    if (body.priceRenewal === true && (!renewal?.packageId || orderType !== 'live' || isRecurring !== true ||
+        !Array.isArray(packageIds) || packageIds.length !== 1 || packageIds[0] !== renewal.packageId ||
+        body.amount !== renewal.amount)) {
+      return NextResponse.json({ error: 'Your renewal has changed. Refresh Orders and Subscriptions.' }, { status: 409 })
+    }
     let hasExistingGradeRecurring = false
     if (orderType === 'live' || orderType === 'mixed') {
       const { data: orderLivePkgs } = await (supabase as any)
@@ -107,7 +116,7 @@ export async function POST(req: NextRequest) {
       const alreadyCovered = ((orderLivePkgs ?? []) as any[]).some((p) =>
         recurringCovers.some((r) => r.grade_id === p.grade_id && monthKey(p.year, p.month) >= monthKey(r.year, r.month))
       )
-      if (alreadyCovered) {
+      if (alreadyCovered && !renewal) {
         return NextResponse.json(
           { error: 'You already have an active recurring subscription that covers this month for this grade — it will be charged automatically. You can still buy earlier (past) months.' },
           { status: 400 }
@@ -120,7 +129,7 @@ export async function POST(req: NextRequest) {
     // (e.g. the current month bought after subscribing to a future month) is a one-off catch-up;
     // the existing recurring subscription keeps auto-charging the future months.
     const effectiveRecurring =
-      (orderType === 'live' || orderType === 'mixed') && !hasExistingGradeRecurring ? isRecurring : false
+      (orderType === 'live' || orderType === 'mixed') && (renewal || !hasExistingGradeRecurring) ? isRecurring : false
 
     // ── Authoritative server-side pricing ──────────────────────────────────
     // NEVER trust the client's `amount`/`liveAmount`. Recompute from the real
@@ -169,6 +178,9 @@ export async function POST(req: NextRequest) {
     }
     amount = Math.round(amount * 100) / 100 // guard float drift on numeric(10,2)
 
+    if (renewal && (amount !== renewal.amount || serverLiveAmount !== amount)) {
+      return NextResponse.json({ error: 'Price changed. Refresh before paying.' }, { status: 409 })
+    }
     if (amount <= 0) {
       return NextResponse.json({ error: 'Selected packages have no price configured' }, { status: 400 })
     }
@@ -192,8 +204,12 @@ export async function POST(req: NextRequest) {
       page_url: req.headers.get('referer') ?? undefined,
     }
 
+    const metadata = {
+      env, recurringAmount: effectiveRecurring ? serverLiveAmount : null,
+      ...(renewal && { priceRenewal: renewal.subscriptionId, tokenVersion: renewal.tokenVersion }),
+    }
     // Create pending order record first to get the UUID (used to derive MIPS id_order)
-    const { data: order, error: orderError } = await (supabase as any)
+    const { data: order, error: orderError } = await ((renewal ? admin : supabase) as any)
       .from('mips_orders')
       .insert({
         student_id:  user.id,
@@ -202,15 +218,26 @@ export async function POST(req: NextRequest) {
         is_recurring: effectiveRecurring,
         amount,
         currency:    'MUR',
-        description,
+        description: renewal ? `Live classes: ${renewal.label} (new monthly price)` : description,
         status:      'pending',
         tracking,
-        metadata:    { env, recurringAmount: effectiveRecurring ? serverLiveAmount : null },
+        metadata,
+        ...(renewal && { renewal_for: renewal.subscriptionId }),
       })
       .select('id')
       .single()
 
     if (orderError || !order) {
+      if (renewal && orderError?.code === '23505') {
+        const { data: pending } = await (admin as any).from('mips_orders')
+          .select('metadata, amount, package_ids').eq('student_id', user.id).eq('status', 'pending')
+          .eq('renewal_for', renewal.subscriptionId).maybeSingle()
+        if (pending?.metadata?.checkoutUrl && pending.metadata.tokenVersion === renewal.tokenVersion &&
+            pending.metadata.env === env && Number(pending.amount) === amount && pending.package_ids[0] === renewal.packageId) {
+          return NextResponse.json({ paymentUrl: pending.metadata.checkoutUrl })
+        }
+        return NextResponse.json({ error: 'A payment is already in progress. Check its status before trying again.' }, { status: 409 })
+      }
       const msg = orderError?.message ?? 'unknown'
       console.error('[payment/create] Failed to create order:', msg)
       return NextResponse.json({ error: 'Could not start payment. Please try again.' }, { status: 500 })
@@ -279,22 +306,30 @@ export async function POST(req: NextRequest) {
       orderId,
       amount,
       currency: 'MUR',
-      description,
+      description: renewal ? `Live classes: ${renewal.label} (new monthly price)` : description,
       returnUrl:       `${origin}/payment/result?orderId=${orderId}`,
       notificationUrl: `${siteUrl}/api/payment/callback`,
       clientName,
       clientEmail,
       odrp: odrpParams,
+    }).catch(async (error) => {
+      // The checkout link has never been handed to the student.
+      if (renewal) await (admin as any).from('mips_orders').update({ status: 'cancelled' }).eq('id', orderId)
+      throw error
     })
 
     // Store the MIPS id_order so the IMN callback can look up this order.
     // Uses service-role: students have no UPDATE policy on mips_orders.
-    const admin = createServiceRoleClient()
-    await (admin as any)
+    const { error: linkError } = await (admin as any)
       .from('mips_orders')
-      .update({ mips_transaction_id: result.mipsOrderId })
+      .update({ mips_transaction_id: result.mipsOrderId,
+        ...(renewal && { metadata: { ...metadata, checkoutUrl: result.paymentUrl } }) })
       .eq('id', orderId)
 
+    if (linkError) {
+      if (renewal) await (admin as any).from('mips_orders').update({ status: 'cancelled' }).eq('id', orderId)
+      throw linkError
+    }
     return NextResponse.json({ paymentUrl: result.paymentUrl })
   } catch (err) {
     console.error('[payment/create]', err)

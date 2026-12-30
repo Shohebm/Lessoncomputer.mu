@@ -68,7 +68,7 @@ export default async function AdminPaymentsPage({ searchParams }: { searchParams
   const yearOptions = [muNow.getUTCFullYear() - 2, muNow.getUTCFullYear() - 1, muNow.getUTCFullYear()]
   if (!yearOptions.includes(selYear)) yearOptions.push(selYear)
 
-  const [{ data: ordersRaw, error: ordersError }, { data: recurringSubs }, { data: tokens }, { data: settings }, { data: monthOrdersRaw }] = await Promise.all([
+  const [{ data: ordersRaw, error: ordersError }, { data: recurringSubs }, { data: tokens }, { data: settings }, { data: monthOrdersRaw }, { data: changes }] = await Promise.all([
     (supabase as any)
       .from('mips_orders')
       .select('id, student_id, order_type, amount, currency, description, status, mips_transaction_id, is_recurring, created_at, metadata')
@@ -76,13 +76,13 @@ export default async function AdminPaymentsPage({ searchParams }: { searchParams
       .limit(200),
     (supabase as any)
       .from('student_subscriptions')
-      .select(recurringFields)
+      .select('valid_until, ' + recurringFields)
       .eq('subscription_type', 'live')
       .eq('is_recurring', true)
       .eq('status', 'active'),
     (supabase as any)
       .from('student_payment_tokens')
-      .select('student_id, max_amount, currency')
+      .select('student_id, max_amount, currency, source_order_id')
       .eq('is_active', true),
     (supabase as any).from('site_settings').select('billing_day').eq('id', 1).single(),
     (supabase as any)
@@ -91,6 +91,9 @@ export default async function AdminPaymentsPage({ searchParams }: { searchParams
       .eq('status', 'paid')
       .gte('created_at', monthStart)
       .lt('created_at', monthEnd),
+    (supabase as any).from('mips_orders')
+      .select('id, student_id, amount, status, metadata->>awaitingToken')
+      .not('renewal_for', 'is', null).order('created_at', { ascending: false }),
   ])
 
   const monthOrders = (monthOrdersRaw ?? []) as Array<{ id: string; student_id: string; order_type: string; amount: number; package_ids: string[] | null; created_at: string }>
@@ -198,6 +201,18 @@ export default async function AdminPaymentsPage({ searchParams }: { searchParams
   const grades = [...gradeMap.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name))
 
   // Upcoming recurring payments: students with an active token AND an active recurring live sub
+  const latestChange = new Map<string, { id: string; amount: number; status: string; awaitingToken?: string }>()
+  for (const row of changes ?? []) {
+    if (!latestChange.has(row.student_id)) latestChange.set(row.student_id, row)
+  }
+  // A prepaid month moves the next debit to the billing day within that month.
+  const debitDates = new Map<string, Date>()
+  for (const sub of recurringSubs ?? []) {
+    if (!sub.valid_until) continue
+    const end = new Date(sub.valid_until + 'T00:00:00Z')
+    const debit = new Date(end.getUTCFullYear(), end.getUTCMonth(), Math.min(billingDay, end.getUTCDate()))
+    if (debit > (debitDates.get(sub.student_id) ?? nextDate)) debitDates.set(sub.student_id, debit)
+  }
   const upcoming = ((tokens ?? []) as any[])
     .filter((t) => subscriptions.has(t.student_id))
     .map((t) => ({
@@ -205,13 +220,17 @@ export default async function AdminPaymentsPage({ searchParams }: { searchParams
       name: profileMap[t.student_id]?.name ?? 'Unknown',
       gradeName: subscriptions.get(t.student_id)?.name ?? 'Check subscription grade',
       ...recurringPrice(subscriptions.get(t.student_id)?.live_subscription_price, t.max_amount),
+      change: latestChange.get(t.student_id),
+      sourceOrder: t.source_order_id,
+      debit: debitDates.get(t.student_id) ?? nextDate,
       currency: t.currency ?? 'MUR',
     }))
     .sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''))
 
   // Global upcoming recurring payments across all students (next billing cycle).
-  const upcomingTotal = upcoming.reduce((sum, u) => sum + (u.issue ? 0 : u.amount), 0)
-  const upcomingCount = upcoming.filter((u) => !u.issue).length
+  const due = upcoming.filter((u) => !u.issue && u.debit === nextDate)
+  const upcomingTotal = due.reduce((sum, u) => sum + u.amount, 0)
+  const upcomingCount = due.length
 
   const totals = orders.reduce((acc, o) => {
     if (o.status === 'paid') acc.revenue += o.amount
@@ -272,14 +291,25 @@ export default async function AdminPaymentsPage({ searchParams }: { searchParams
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/40">
-                {upcoming.map((u) => (
+                {upcoming.map((u) => {
+                  const change = Number(u.change?.amount) === u.amount ? u.change : undefined
+                  const status = !u.amount ? 'Check grade price'
+                    : !u.issue ? (change?.status === 'paid' && change.id === u.sourceOrder ? 'Confirmed' : 'Automatic')
+                    : change?.awaitingToken === 'true' ? 'Payment received · check token'
+                    : change?.status === 'pending' ? 'Checkout started'
+                    : change?.status === 'failed' ? 'Authorisation failed' : 'Awaiting card authorisation'
+                  return (
                   <tr key={u.studentId} className="hover:bg-muted/20 transition-colors">
                     <td className="px-4 py-2.5 font-medium">{u.name}</td>
                     <td className="px-4 py-2.5 text-muted-foreground">{u.gradeName ?? '—'}</td>
-                    <td className="px-4 py-2.5 text-muted-foreground whitespace-nowrap">{u.issue ? <span className="text-amber-700">{u.amount ? 'Card authorisation required' : 'Check grade price'}</span> : nextDate.toLocaleDateString('en-MU', { dateStyle: 'medium' })}</td>
+                    <td className="px-4 py-2.5 text-muted-foreground">
+                      <span className={u.issue ? 'text-amber-700' : 'text-green-700'}>{status}</span>
+                      {!u.issue && <> · {u.debit.toLocaleDateString('en-MU', { dateStyle: 'medium' })}</>}
+                    </td>
                     <td className="px-4 py-2.5 text-right font-semibold whitespace-nowrap">{formatMoney(u.amount)}</td>
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
             </table>
           </div>

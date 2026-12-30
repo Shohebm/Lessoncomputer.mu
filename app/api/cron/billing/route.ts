@@ -117,7 +117,7 @@ export async function GET(req: NextRequest) {
     }
 
     // Skip if already subscribed to next month's package
-    const { data: existingSub } = await (admin as any)
+    const { data: existingSub, error: accessError } = await (admin as any)
       .from('student_subscriptions')
       .select('id')
       .eq('student_id', token.student_id)
@@ -125,6 +125,10 @@ export async function GET(req: NextRequest) {
       .eq('status', 'active')
       .maybeSingle()
 
+    if (accessError) {
+      results.push({ studentId: token.student_id, status: 'skipped', reason: 'Could not verify prepaid access' })
+      continue
+    }
     if (existingSub) {
       results.push({ studentId: token.student_id, status: 'skipped', reason: 'already subscribed' })
       continue

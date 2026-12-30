@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
       sendStudentNotices(admin, {
         studentIds: blocked, title, createdBy: user.id,
         body: intro + (newPrice > 0
-          ? 'Your card is not authorised for this amount. To continue, cancel automatic renewal in Orders and Subscriptions and subscribe again for the next month at the new price. Your paid months are unaffected.'
+          ? 'Your card is not authorised for this amount. To continue, choose “Accept new price & renew” in Orders and Subscriptions when the next unpaid month is available. You will pay for that month at checkout. Your paid months are unaffected.'
           : 'There will be no automatic charge while the price is zero.'),
       }),
     ])
