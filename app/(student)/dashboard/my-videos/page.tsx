@@ -1,3 +1,4 @@
+import { tuitionOrder } from '@/lib/tuition-order'
 import { createClient } from '@/lib/supabase/server'
 import { getCurrencyInfo } from '@/lib/currency'
 import { formatMoney } from '@/lib/currency-format'
@@ -123,8 +124,8 @@ export default async function MyVideoPackagesPage({ searchParams }: { searchPara
   if (subscribedChapterIds.length > 0) {
     const [{ data: videos }, { data: docs }, { data: notes }] = await Promise.all([
       supabase.from('videos').select('*, grade:grades(name, color, slug)').in('chapter_id', subscribedChapterIds).eq('is_published', true).order('order_index', { ascending: true }).order('created_at', { ascending: true }),
-      supabase.from('documents').select('*').in('chapter_id', subscribedChapterIds).eq('is_published', true),
-      (supabase as any).from('revision_notes').select('id, title, content, chapter_id').in('chapter_id', subscribedChapterIds).eq('is_published', true),
+      tuitionOrder(() => (supabase as any).from('documents').select('*').in('chapter_id', subscribedChapterIds).eq('is_published', true)),
+      tuitionOrder(() => (supabase as any).from('revision_notes').select('id, title, content, chapter_id').in('chapter_id', subscribedChapterIds).eq('is_published', true)),
     ])
     for (const v of videos ?? []) {
       videosByChapter[v.chapter_id] ??= []

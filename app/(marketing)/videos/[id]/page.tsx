@@ -1,3 +1,4 @@
+import { tuitionOrder } from '@/lib/tuition-order'
 import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
 import { DEFAULT_OG_IMAGE, absoluteUrl, breadcrumbJsonLd, organizationRef } from '@/lib/seo'
@@ -195,16 +196,16 @@ export default async function VideoPage({ params, searchParams }: PageProps) {
             .eq(publishedField as any, true)
             .order('order_index', { ascending: true })
             .order('created_at', { ascending: true }),
-          (supabase as any)
+          tuitionOrder(() => (supabase as any)
             .from('documents')
             .select('id, title, file_url, file_url_live, chapter_id')
             .in('chapter_id', chapterIds)
-            .eq(isLiveContext ? 'is_published_for_live' : 'is_published', true),
-          (supabase as any)
+            .eq(isLiveContext ? 'is_published_for_live' : 'is_published', true)),
+          tuitionOrder(() => (supabase as any)
             .from('revision_notes')
             .select('id, title, chapter_id')
             .in('chapter_id', chapterIds)
-            .eq(isLiveContext ? 'is_published_for_live' : 'is_published', true),
+            .eq(isLiveContext ? 'is_published_for_live' : 'is_published', true)),
         ])
         allVideos = vids ?? []
         allDocs = docs ?? []

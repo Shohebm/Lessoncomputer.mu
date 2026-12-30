@@ -171,6 +171,7 @@ export interface SubscriptionPackage {
 }
 
 export interface Document {
+  order_index: number
   id: string
   title: string
   description: string | null

@@ -8,7 +8,7 @@ import { FeaturesSection } from '@/components/lc/features-section'
 import { Testimonials } from '@/components/lc/testimonials'
 import { CTASection } from '@/components/lc/cta-section'
 import { Newsletter } from '@/components/lc/newsletter'
-import type { Grade } from '@/lib/types/database'
+import { gradeCards } from '@/lib/grade-cards'
 import type { Metadata } from 'next'
 import { JsonLd } from '@/components/lc/json-ld'
 import { DEFAULT_OG_IMAGE, ORGANIZATION_ID, SITE_NAME, SITE_URL, organizationJsonLd } from '@/lib/seo'
@@ -51,17 +51,7 @@ export default async function HomePage() {
     if (profile?.role === 'admin') dashboardHref = '/admin'
   }
 
-  const { data: gradesData } = await supabase
-    .from('grades')
-    .select('*, videos(count), live_classes(count)')
-    .eq('is_active', true)
-    .order('order_index')
-
-  const grades = gradesData?.map((g) => ({
-    ...g,
-    videoCount: (g.videos as unknown as { count: number }[])?.[0]?.count ?? 0,
-    liveClassCount: (g.live_classes as unknown as { count: number }[])?.[0]?.count ?? 0,
-  })) as (Grade & { videoCount: number; liveClassCount: number })[] | undefined
+  const grades = await gradeCards(supabase)
 
   const { data: testimonials } = await (supabase as any)
     .from('testimonials')
