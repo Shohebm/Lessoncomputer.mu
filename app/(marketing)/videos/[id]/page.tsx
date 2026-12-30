@@ -199,12 +199,12 @@ export default async function VideoPage({ params, searchParams }: PageProps) {
             .from('documents')
             .select('id, title, file_url, file_url_live, chapter_id')
             .in('chapter_id', chapterIds)
-            .eq(isLiveContext ? 'is_published_for_live' : 'is_published', true),
+            .eq(isLiveContext ? 'is_published_for_live' : 'is_published', true).order('order_index').order('created_at', { ascending: false }).order('id'),
           (supabase as any)
             .from('revision_notes')
             .select('id, title, chapter_id')
             .in('chapter_id', chapterIds)
-            .eq(isLiveContext ? 'is_published_for_live' : 'is_published', true),
+            .eq(isLiveContext ? 'is_published_for_live' : 'is_published', true).order('order_index').order('created_at', { ascending: false }).order('id'),
         ])
         allVideos = vids ?? []
         allDocs = docs ?? []

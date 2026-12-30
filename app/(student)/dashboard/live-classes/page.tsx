@@ -250,8 +250,8 @@ export default async function StudentLiveClassesPage({ searchParams }: { searchP
   if (subscribedChapterIds.length > 0) {
     const [{ data: videos }, { data: docs }, { data: notes }] = await Promise.all([
       supabase.from('videos').select('*').in('chapter_id', subscribedChapterIds).eq('is_published_for_live' as any, true).order('order_index', { ascending: true }).order('created_at', { ascending: true }),
-      supabase.from('documents').select('*').in('chapter_id', subscribedChapterIds).eq('is_published_for_live' as any, true),
-      (supabase as any).from('revision_notes').select('id, title, content, content_live, chapter_id').in('chapter_id', subscribedChapterIds).eq('is_published_for_live', true),
+      supabase.from('documents').select('*').in('chapter_id', subscribedChapterIds).eq('is_published_for_live' as any, true).order('order_index').order('created_at', { ascending: false }).order('id'),
+      (supabase as any).from('revision_notes').select('id, title, content, content_live, chapter_id').in('chapter_id', subscribedChapterIds).eq('is_published_for_live', true).order('order_index').order('created_at', { ascending: false }).order('id'),
     ])
     for (const v of videos ?? []) {
       videosByChapter[v.chapter_id] ??= []

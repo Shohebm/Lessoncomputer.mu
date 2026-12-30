@@ -51,6 +51,7 @@ interface VideoRow {
 }
 
 interface DocumentRow {
+  order_index: number
   id: string
   title: string
   grade_id: string
@@ -60,6 +61,7 @@ interface DocumentRow {
 }
 
 interface NoteRow {
+  order_index: number
   id: string
   title: string
   grade_id: string
@@ -109,15 +111,15 @@ export default function AdminVideosPage() {
       supabase
         .from('videos')
         .select('id, title, grade_id, chapter_id, is_free, is_demo, is_published, duration_minutes, order_index, grade:grades(id,name,color), chapter:chapters(id,grade_id,title,order_index)')
-        .order('created_at', { ascending: false }),
+        .order('order_index').order('created_at').order('id'),
       supabase
         .from('documents')
-        .select('id, title, grade_id, chapter_id, file_name, is_published')
-        .order('created_at', { ascending: false }),
+        .select('id, title, grade_id, chapter_id, file_name, is_published, order_index')
+        .order('order_index').order('created_at', { ascending: false }).order('id'),
       (supabase as any)
         .from('revision_notes')
-        .select('id, title, grade_id, chapter_id, is_published')
-        .order('created_at', { ascending: false }),
+        .select('id, title, grade_id, chapter_id, is_published, order_index')
+        .order('order_index').order('created_at', { ascending: false }).order('id'),
       supabase.from('grades').select('id,name,color').eq('is_active', true).order('order_index'),
       supabase.from('chapters').select('id,grade_id,title,order_index').order('order_index'),
       supabase.from('subscription_packages')
@@ -182,27 +184,28 @@ export default function AdminVideosPage() {
 
   const [reordering, setReordering] = useState(false)
 
-  // Move a video up/down within its chapter. Rewrites the whole chapter's order_index
-  // sequentially (robust even if existing values are duplicated) and persists.
-  async function handleMoveVideo(video: VideoRow, dir: -1 | 1) {
-    const sibs = videos
-      .filter((v) => v.grade_id === video.grade_id && v.chapter_id === video.chapter_id)
-      .sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0))
-    const idx = sibs.findIndex((v) => v.id === video.id)
-    const target = idx + dir
-    if (target < 0 || target >= sibs.length) return
-    const reordered = [...sibs]
-    ;[reordered[idx], reordered[target]] = [reordered[target], reordered[idx]]
-    // Optimistic local update
-    const orderById = new Map(reordered.map((v, i) => [v.id, i]))
-    setVideos((prev) => prev.map((v) => orderById.has(v.id) ? { ...v, order_index: orderById.get(v.id)! } : v))
+  async function handleMove(item: ContentItem, ids: string[]) {
+    if (reordering) return
     setReordering(true)
-    const supabase = createClient()
-    const { error } = await Promise.all(
-      reordered.map((v, i) => supabase.from('videos').update({ order_index: i } as any).eq('id', v.id))
-    ).then(() => ({ error: null })).catch((e) => ({ error: e }))
-    setReordering(false)
-    if (error) { toast.error('Could not save order'); load() }
+    const kind = { video: 'videos', document: 'documents', note: 'revision_notes' }[item.type]
+    const positions = new Map(ids.map((id, index) => [id, index]))
+    function apply<T extends { id: string; order_index: number }>(rows: T[]) {
+      return rows.map(row => ({ ...row, order_index: positions.get(row.id) ?? row.order_index }))
+    }
+    try {
+      const { error } = await (createClient() as any).rpc('save_tuition_order', {
+        kind, grade: item.data.grade_id, chapter: item.data.chapter_id, ids,
+      })
+      if (error) throw error
+      if (item.type === 'video') setVideos(apply)
+      else if (item.type === 'document') setDocuments(apply)
+      else setNotes(apply)
+    } catch {
+      toast.error('Could not save order. Reloading content.')
+      await load()
+    } finally {
+      setReordering(false)
+    }
   }
 
   const filteredVideos = gradeFilter === 'all' ? videos : videos.filter((v) => v.grade_id === gradeFilter)
@@ -230,9 +233,11 @@ export default function AdminVideosPage() {
       .map((v): ContentItem => ({ type: 'video', data: v }))
     const docs = filteredDocuments
       .filter((d) => d.grade_id === gradeId && d.chapter_id === chapterId)
+      .sort((a, b) => a.order_index - b.order_index)
       .map((d): ContentItem => ({ type: 'document', data: d }))
     const nts = filteredNotes
       .filter((n) => n.grade_id === gradeId && n.chapter_id === chapterId)
+      .sort((a, b) => a.order_index - b.order_index)
       .map((n): ContentItem => ({ type: 'note', data: n }))
     return [...vids, ...docs, ...nts]
   }
@@ -386,7 +391,7 @@ export default function AdminVideosPage() {
                               onDeleteVideo={handleDeleteVideo}
                               onDeleteDocument={handleDeleteDocument}
                               onDeleteNote={handleDeleteNote}
-                              onMoveVideo={handleMoveVideo}
+                              onMove={handleMove}
                               reordering={reordering}
                               deleting={deleting}
                               pkgInfos={pkgInfos}
@@ -411,7 +416,7 @@ export default function AdminVideosPage() {
                             onDeleteVideo={handleDeleteVideo}
                             onDeleteDocument={handleDeleteDocument}
                             onDeleteNote={handleDeleteNote}
-                            onMoveVideo={handleMoveVideo}
+                            onMove={handleMove}
                             reordering={reordering}
                             deleting={deleting}
                             pkgInfos={pkgInfos}
@@ -444,7 +449,7 @@ function ContentTable({
   onDeleteVideo,
   onDeleteDocument,
   onDeleteNote,
-  onMoveVideo,
+  onMove,
   reordering,
   deleting,
   pkgInfos,
@@ -453,13 +458,36 @@ function ContentTable({
   onDeleteVideo: (v: VideoRow) => void
   onDeleteDocument: (d: DocumentRow) => void
   onDeleteNote: (n: NoteRow) => void
-  onMoveVideo: (v: VideoRow, dir: -1 | 1) => void
+  onMove: (item: ContentItem, ids: string[]) => void
   reordering: boolean
   deleting: string | null
   pkgInfos: PkgInfo[]
 }) {
-  // Ordered list of the videos in this chapter, so the reorder arrows know first/last.
-  const videoOrder = items.filter((i) => i.type === 'video').map((i) => i.data.id)
+  function arrows(item: ContentItem) {
+    const ids = items.filter(i => i.type === item.type).map(i => i.data.id)
+    const index = ids.indexOf(item.data.id)
+    return (
+      <div className="flex flex-col mr-1">
+        {([-1, 1] as const).map(dir => {
+          const target = index + dir
+          const Icon = dir < 0 ? ChevronUp : ChevronDown
+          return (
+            <button key={dir} type="button"
+              aria-label={`Move ${item.data.title} ${dir < 0 ? 'up' : 'down'}`}
+              className="p-1.5 text-muted-foreground hover:text-primary disabled:opacity-30"
+              disabled={reordering || target < 0 || target >= ids.length}
+              onClick={() => {
+                const next = [...ids]
+                next.splice(target, 0, ...next.splice(index, 1))
+                onMove(item, next)
+              }}>
+              <Icon className="w-3.5 h-3.5" />
+            </button>
+          )
+        })}
+      </div>
+    )
+  }
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm min-w-[480px]">
@@ -509,26 +537,7 @@ function ContentTable({
                   </td>
                   <td className="px-4 py-2.5 text-right whitespace-nowrap">
                     <div className="flex items-center justify-end gap-1">
-                      <div className="flex flex-col mr-1">
-                        <button
-                          type="button"
-                          aria-label="Move up"
-                          className="text-muted-foreground hover:text-primary disabled:opacity-30 disabled:hover:text-muted-foreground"
-                          onClick={() => onMoveVideo(v, -1)}
-                          disabled={reordering || videoOrder.indexOf(v.id) === 0}
-                        >
-                          <ChevronUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Move down"
-                          className="text-muted-foreground hover:text-primary disabled:opacity-30 disabled:hover:text-muted-foreground"
-                          onClick={() => onMoveVideo(v, 1)}
-                          disabled={reordering || videoOrder.indexOf(v.id) === videoOrder.length - 1}
-                        >
-                          <ChevronDown className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      {arrows(item)}
                       <Button variant="ghost" size="sm" asChild>
                         <Link href={`/admin/videos/${v.id}/edit`}><Pencil className="w-3.5 h-3.5" /></Link>
                       </Button>
@@ -580,6 +589,7 @@ function ContentTable({
                 </td>
                 <td className="px-4 py-2.5 text-right whitespace-nowrap">
                   <div className="flex items-center justify-end gap-1">
+                    {arrows(item)}
                     <Button variant="ghost" size="sm" asChild>
                       <Link href={`/admin/videos/documents/${d.id}/edit`}><Pencil className="w-3.5 h-3.5" /></Link>
                     </Button>
@@ -629,6 +639,7 @@ function ContentTable({
                 </td>
                 <td className="px-4 py-2.5 text-right whitespace-nowrap">
                   <div className="flex items-center justify-end gap-1">
+                    {arrows(item)}
                     <Button variant="ghost" size="sm" asChild>
                       <Link href={`/admin/videos/revision-notes/${n.id}/edit`}><Pencil className="w-3.5 h-3.5" /></Link>
                     </Button>

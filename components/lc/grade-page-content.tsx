@@ -13,7 +13,7 @@ import { formatAccessDuration } from '@/lib/format-duration'
 import {
   ChevronDown, ChevronUp, FolderOpen, Video,
   Package, Lock, CheckCircle2, ShoppingCart, Play,
-  FileText, Download,
+  FileText, Download, BookMarked,
 } from 'lucide-react'
 
 interface Chapter {
@@ -53,6 +53,8 @@ interface Props {
   chapters: Chapter[]
   videosByChapter: Record<string, VideoRow[]>
   documentsByChapter: Record<string, DocumentRow[]>
+  notesByChapter: Record<string, { id: string; title: string }[]>
+  countsByChapter: Record<string, { videos: number; documents: number; notes: number }>
   unchapteredVideos: VideoRow[]
   gradeColor: string
   gradeSlug: string
@@ -74,6 +76,8 @@ export function GradePageContent({
   chapters,
   videosByChapter,
   documentsByChapter,
+  notesByChapter,
+  countsByChapter,
   unchapteredVideos,
   gradeColor,
   gradeSlug,
@@ -109,6 +113,15 @@ export function GradePageContent({
     expiresDays: p.expires_days,
   }))
 
+  function chapterCounts(id: string) {
+    const counts = countsByChapter[id] ?? {
+      videos: videosByChapter[id]?.length ?? 0,
+      documents: documentsByChapter[id]?.length ?? 0,
+      notes: notesByChapter[id]?.length ?? 0,
+    }
+    return { ...counts, items: counts.videos + counts.documents + counts.notes }
+  }
+
   function renderChapterContent(ch: Chapter, chVideos: VideoRow[], chDocs: DocumentRow[]) {
     return (
       <div className="px-5 pb-5 pt-2 bg-muted/10">
@@ -142,7 +155,14 @@ export function GradePageContent({
             ))}
           </div>
         )}
-        {chVideos.length === 0 && chDocs.length === 0 && (
+        {notesByChapter[ch.id]?.map(note => (
+          <a key={note.id} href={`/api/notes/${note.id}`} target="_blank" rel="noopener noreferrer"
+            className="mt-2 flex items-center gap-3 rounded-lg border border-border/60 p-3 text-sm hover:bg-muted/30">
+            <BookMarked className="w-5 h-5 text-primary shrink-0" />
+            {note.title}
+          </a>
+        ))}
+        {chVideos.length === 0 && chDocs.length === 0 && !notesByChapter[ch.id]?.length && (
           <div className="rounded-xl border border-dashed border-border/60 py-8 text-center">
             <p className="text-sm text-muted-foreground">No content in this chapter yet.</p>
           </div>
@@ -161,10 +181,11 @@ export function GradePageContent({
             .sort((a, b) => a.order_index - b.order_index)
 
           const totalVideos = pkgChapters.reduce(
-            (sum, ch) => sum + (videosByChapter[ch.id]?.length ?? 0), 0
+            (sum, ch) => sum + chapterCounts(ch.id).videos, 0
           )
+          const totalNotes = pkgChapters.reduce((sum, ch) => sum + chapterCounts(ch.id).notes, 0)
           const totalDocs = pkgChapters.reduce(
-            (sum, ch) => sum + (documentsByChapter[ch.id]?.length ?? 0), 0
+            (sum, ch) => sum + chapterCounts(ch.id).documents, 0
           )
 
           return (
@@ -188,6 +209,7 @@ export function GradePageContent({
                   <p className="text-xs text-muted-foreground mt-1">
                     {pkgChapters.length} chapter{pkgChapters.length !== 1 ? 's' : ''}
                     {totalVideos > 0 ? ` · ${totalVideos} video${totalVideos !== 1 ? 's' : ''}` : ''}
+                    {totalNotes > 0 ? ` · ${totalNotes} revision note${totalNotes !== 1 ? 's' : ''}` : ''}
                     {totalDocs > 0 ? ` · ${totalDocs} doc${totalDocs !== 1 ? 's' : ''}` : ''}
                   </p>
                   <p className="text-xs font-medium text-primary mt-1">{formatAccessDuration(pkg.expires_days)}</p>
@@ -244,7 +266,7 @@ export function GradePageContent({
                   const chDocs = documentsByChapter[ch.id] ?? []
                   const demoVideos = chVideos.filter((v) => v.is_demo)
                   const canAccess = isSubscribed
-                  const itemCount = chVideos.length + chDocs.length
+                  const itemCount = chapterCounts(ch.id).items
 
                   return (
                     <div key={ch.id}>
@@ -259,7 +281,7 @@ export function GradePageContent({
                           : <Lock className="w-4 h-4 text-muted-foreground shrink-0" />
                         }
                         <span className="flex-1 font-medium text-sm">{ch.title}</span>
-                        <span className="text-xs text-muted-foreground">
+                        <span className="shrink-0 text-xs text-muted-foreground">
                           {itemCount} item{itemCount !== 1 ? 's' : ''}
                         </span>
                         {canAccess ? (
@@ -354,7 +376,7 @@ export function GradePageContent({
               <FolderOpen className="w-4 h-4 text-primary shrink-0" />
               <span className="flex-1 font-semibold">{ch.title}</span>
               <span className="text-xs text-muted-foreground mr-2">
-                {chVideos.length} video{chVideos.length !== 1 ? 's' : ''}
+                {chapterCounts(ch.id).items} item{chapterCounts(ch.id).items !== 1 ? 's' : ''}
               </span>
               {isOpen
                 ? <ChevronUp className="w-4 h-4 text-muted-foreground shrink-0" />

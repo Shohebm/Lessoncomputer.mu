@@ -1,3 +1,4 @@
+import type { Grade } from '@/lib/types/database'
 import { notFound } from 'next/navigation'
 import { JsonLd } from '@/components/lc/json-ld'
 import { absoluteUrl, breadcrumbJsonLd, organizationRef } from '@/lib/seo'
@@ -25,7 +26,7 @@ interface PageProps {
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params
   const supabase = await createClient()
-  const { data: grade } = await supabase
+  const { data: grade }: { data: Pick<Grade, 'name' | 'description'> | null } = await supabase
     .from('grades')
     .select('name, description')
     .eq('slug', slug)
@@ -64,7 +65,7 @@ export default async function GradePage({ params, searchParams }: PageProps) {
 
   const now = new Date()
 
-  const { data: grade } = await supabase
+  const { data: grade }: { data: Grade | null } = await supabase
     .from('grades')
     .select('*')
     .eq('slug', slug)
@@ -99,6 +100,8 @@ export default async function GradePage({ params, searchParams }: PageProps) {
     { data: chapters },
     { data: rawPackages },
     { data: documents },
+    { data: notes },
+    { data: counts, error: countError },
     { data: currentLivePackage },
     { data: pastLivePackages },
     { data: nextMonthLivePackage },
@@ -110,7 +113,7 @@ export default async function GradePage({ params, searchParams }: PageProps) {
       .select('*')
       .eq('grade_id', grade.id)
       .eq('is_published', true)
-      .order('created_at', { ascending: false }),
+      .order('order_index').order('created_at').order('id'),
     // Catalogue view: schedule/title only, no meet_url / streamable_replay_url.
     supabase
       .from('live_classes_catalogue')
@@ -136,7 +139,12 @@ export default async function GradePage({ params, searchParams }: PageProps) {
       .select('id, title, description, chapter_id, file_url, file_name')
       .eq('grade_id', grade.id)
       .eq('is_published', true)
-      .order('created_at', { ascending: false }),
+      .order('order_index').order('created_at', { ascending: false }).order('id'),
+    (supabase as any).from('revision_notes').select('id, title, chapter_id')
+      .eq('grade_id', grade.id).eq('is_published', true)
+      .order('order_index').order('created_at', { ascending: false }).order('id'),
+    (supabase as any).from('tuition_counts').select('chapter_id, videos, documents, notes')
+      .eq('grade_id', grade.id).eq('grade_total', false).not('chapter_id', 'is', null),
     supabase
       .from('subscription_packages')
       .select('id, name, price, month, year, subscription_package_chapters(chapter_id)')
@@ -287,6 +295,13 @@ export default async function GradePage({ params, searchParams }: PageProps) {
       documentsByChapter[d.chapter_id]!.push(d)
     }
   }
+
+  const notesByChapter: Record<string, { id: string; title: string }[]> = {}
+  for (const note of notes ?? []) {
+    if (note.chapter_id) (notesByChapter[note.chapter_id] ??= []).push(note)
+  }
+  if (countError) console.error('Could not load chapter totals', countError.message)
+  const countsByChapter = Object.fromEntries((counts ?? []).map((row: any) => [row.chapter_id, row]))
 
   const hasPackages = packages.length > 0
   const liveSubscriptionEnabled = (grade as any).live_subscription_enabled ?? false
@@ -566,6 +581,8 @@ export default async function GradePage({ params, searchParams }: PageProps) {
             chapters={chapters ?? []}
             videosByChapter={videosByChapter}
             documentsByChapter={documentsByChapter}
+            notesByChapter={notesByChapter}
+            countsByChapter={countsByChapter}
             unchapteredVideos={unchapteredVideos}
             gradeColor={grade.color}
             gradeSlug={grade.slug}

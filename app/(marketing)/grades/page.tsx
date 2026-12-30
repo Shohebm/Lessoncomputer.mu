@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import { pageMetadata } from '@/lib/seo'
 import { createClient } from '@/lib/supabase/server'
 import { GradesSection } from '@/components/lc/grades-section'
-import type { Grade } from '@/lib/types/database'
+import { gradeCards } from '@/lib/grade-cards'
 
 export const metadata: Metadata = pageMetadata({
   title: 'Computer Science Courses: IGCSE, O Level, A Level',
@@ -14,17 +14,7 @@ export const metadata: Metadata = pageMetadata({
 export default async function GradesPage() {
   const supabase = await createClient()
 
-  const { data: gradesData } = await supabase
-    .from('grades')
-    .select('*, videos(count), live_classes(count)')
-    .eq('is_active', true)
-    .order('order_index')
-
-  const grades = gradesData?.map((g) => ({
-    ...g,
-    videoCount: (g.videos as unknown as { count: number }[])?.[0]?.count ?? 0,
-    liveClassCount: (g.live_classes as unknown as { count: number }[])?.[0]?.count ?? 0,
-  })) as (Grade & { videoCount: number; liveClassCount: number })[] | undefined
+  const grades = await gradeCards(supabase)
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
