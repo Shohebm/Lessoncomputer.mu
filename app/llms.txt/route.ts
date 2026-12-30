@@ -12,7 +12,6 @@ Run by Lesson Computer Ltd (Business Registration No. C24215107), Belvedere Road
 
 - [Courses](${SITE_URL}/grades): every course, with video lessons and live class subscriptions
 - [Live classes](${SITE_URL}/live-classes): live online classes and how they work
-- [Pricing](${SITE_URL}/pricing): video packages and monthly live class subscriptions
 - [About the teacher](${SITE_URL}/about): qualifications and syllabuses taught
 - [Contact](${SITE_URL}/contact): questions about courses, class times or enrolment
 - [Blog](${SITE_URL}/blog): study tips and guides
