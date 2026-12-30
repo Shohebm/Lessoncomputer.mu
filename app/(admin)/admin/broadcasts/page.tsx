@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { deleteInboxThreads } from '@/lib/inbox-selection'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
@@ -74,7 +75,9 @@ export default function AdminBroadcastsPage() {
   const [loading, setLoading] = useState(true)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [deleteId, setDeleteId] = useState<string | null>(null)
-  const [deleteContactId, setDeleteContactId] = useState<string | null>(null)
+  const [selected, setSelected] = useState(new Set<string>())
+  const [deleteIds, setDeleteIds] = useState<string[]>([])
+  const [deleting, setDeleting] = useState(false)
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
   const [sendingReplyId, setSendingReplyId] = useState<string | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -112,6 +115,7 @@ export default function AdminBroadcastsPage() {
     ])
     setBroadcasts((bData ?? []) as Broadcast[])
     setNotifications((nData ?? []) as AdminNotification[])
+    setSelected(new Set())
     setContactMessages(((cData ?? []) as ContactMessage[]).map((m) => ({
       ...m,
       contact_message_replies: [...(m.contact_message_replies ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at)),
@@ -206,16 +210,30 @@ export default function AdminBroadcastsPage() {
     }
   }
 
-  async function deleteContactMessage(id: string) {
-    const { error } = await (supabase as any).from('contact_messages').delete().eq('id', id)
-    if (error) toast.error(error.message)
-    else {
-      toast.success('Message deleted')
-      setContactMessages((prev) => prev.filter((m) => m.id !== id))
+  async function confirmInboxDelete() {
+    if (deleting || !deleteIds.length) return
+    setDeleting(true)
+    const deleted = await deleteInboxThreads(deleteIds, ids =>
+      (supabase as any).from('contact_messages').delete().in('id', ids).select('id')
+    )
+    if (deleted.size) {
+      setContactMessages(prev => prev.filter(m => !deleted.has(m.id)))
+      setSelected(prev => new Set([...prev].filter(id => !deleted.has(id))))
+      setExpandedId(prev => prev && deleted.has(prev) ? null : prev)
+      setReplyDrafts(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => !deleted.has(id))))
+      window.dispatchEvent(new Event('admin-inbox-changed'))
     }
-    setDeleteContactId(null)
+    if (deleted.size === deleteIds.length) {
+      toast.success(`${deleted.size} conversation${deleted.size === 1 ? '' : 's'} deleted`)
+    } else {
+      toast.error(`Deleted ${deleted.size} of ${deleteIds.length}. Refresh the inbox before retrying.`)
+    }
+    setDeleteIds([])
+    setDeleting(false)
   }
 
+  const allSelected = contactMessages.length > 0 && selected.size === contactMessages.length
+  const selectionDisabled = deleting || sendingReplyId !== null
   const unreadContactCount = contactMessages.filter((m) => !m.is_read).length
 
   function openNew() {
@@ -348,7 +366,7 @@ export default function AdminBroadcastsPage() {
       {/* Tabs: outbound (Sent) vs inbound (Inbox) */}
       <div className="flex items-center gap-1 mb-8 border-b border-border/60">
         <button
-          onClick={() => setTab('sent')}
+          onClick={() => { setTab('sent'); setSelected(new Set()) }}
           className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
             tab === 'sent' ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'
           }`}
@@ -533,36 +551,69 @@ export default function AdminBroadcastsPage() {
         </div>
       ) : (
         <div className="rounded-xl border border-border/60 divide-y divide-border/60 overflow-hidden">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 bg-muted/30 px-4 py-2 text-sm">
+            <label className="flex min-h-9 items-center gap-2 cursor-pointer font-medium">
+              <input type="checkbox" className="size-4 accent-primary"
+                checked={allSelected} disabled={selectionDisabled}
+                ref={el => { if (el) el.indeterminate = selected.size > 0 && !allSelected }}
+                onChange={e => setSelected(new Set(e.target.checked ? contactMessages.map(m => m.id) : []))}
+              />
+              Select All
+            </label>
+            <span className="text-xs text-muted-foreground" aria-live="polite">
+              {selected.size} of {contactMessages.length} selected
+            </span>
+            {selected.size > 0 && (
+              <Button size="sm" variant="destructive" className="ml-auto" disabled={selectionDisabled}
+                onClick={() => setDeleteIds([...selected])}>
+                <Trash2 className="size-4" /> Delete selected ({selected.size})
+              </Button>
+            )}
+          </div>
           {contactMessages.map((m) => {
             const isOpen = expandedId === m.id
             return (
-              <div key={m.id} className={!m.is_read ? 'bg-primary/5' : ''}>
-                <button
-                  onClick={() => openContactMessage(m)}
-                  className="w-full flex items-start gap-3 px-4 py-3.5 text-left hover:bg-muted/30 transition-colors"
-                >
-                  <Mail className={`w-4 h-4 mt-0.5 shrink-0 ${!m.is_read ? 'text-primary' : 'text-muted-foreground'}`} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className={`text-sm ${!m.is_read ? 'font-semibold' : 'font-medium'}`}>{m.subject}</span>
-                      {!m.is_read && <span className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />}
+              <div key={m.id} className={selected.has(m.id) ? 'bg-primary/10' : !m.is_read ? 'bg-primary/5' : ''}>
+                <div className="flex items-start">
+                  <label className="flex shrink-0 cursor-pointer p-4">
+                    <input type="checkbox" className="size-4 accent-primary"
+                      aria-label={`Select ${m.subject} from ${m.student?.full_name ?? m.name}`}
+                      checked={selected.has(m.id)} disabled={selectionDisabled}
+                      onChange={e => {
+                        const next = new Set(selected)
+                        if (e.target.checked) next.add(m.id)
+                        else next.delete(m.id)
+                        setSelected(next)
+                      }}
+                    />
+                  </label>
+                  <button
+                    onClick={() => openContactMessage(m)}
+                    className="min-w-0 flex-1 flex items-start gap-2 pr-3 py-3.5 text-left hover:bg-muted/30 transition-colors"
+                  >
+                    <Mail className={`w-4 h-4 mt-0.5 shrink-0 ${!m.is_read ? 'text-primary' : 'text-muted-foreground'}`} />
+                    <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className={`text-sm ${!m.is_read ? 'font-semibold' : 'font-medium'}`}>{m.subject}</span>
+                        {!m.is_read && <span className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />}
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        From <span className="font-medium text-foreground">{m.student?.full_name ?? m.name}</span>
+                        {' '}&lt;{m.email}&gt;
+                        {m.grade && (
+                          <span className="inline-flex items-center gap-1 ml-2">
+                            <GraduationCap className="w-3 h-3" style={{ color: m.grade.color }} />
+                            <span style={{ color: m.grade.color }}>{m.grade.name}</span>
+                          </span>
+                        )}
+                      </p>
+                      {!isOpen && <p className="text-xs text-muted-foreground line-clamp-1 mt-1">{m.body}</p>}
                     </div>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      From <span className="font-medium text-foreground">{m.student?.full_name ?? m.name}</span>
-                      {' '}&lt;{m.email}&gt;
-                      {m.grade && (
-                        <span className="inline-flex items-center gap-1 ml-2">
-                          <GraduationCap className="w-3 h-3" style={{ color: m.grade.color }} />
-                          <span style={{ color: m.grade.color }}>{m.grade.name}</span>
-                        </span>
-                      )}
-                    </p>
-                    {!isOpen && <p className="text-xs text-muted-foreground line-clamp-1 mt-1">{m.body}</p>}
-                  </div>
-                  <span className="text-[11px] text-muted-foreground shrink-0 whitespace-nowrap">
-                    {new Date(m.created_at).toLocaleDateString('en-GB', { dateStyle: 'medium' })}
-                  </span>
-                </button>
+                    <span className="text-[11px] text-muted-foreground shrink-0 whitespace-nowrap">
+                      {new Date(m.created_at).toLocaleDateString('en-GB', { dateStyle: 'medium' })}
+                    </span>
+                  </button>
+                </div>
                 {isOpen && (
                   <div className="px-4 pb-4 pl-11 space-y-2.5">
                     <p className="text-sm text-foreground/90 whitespace-pre-wrap">{m.body}</p>
@@ -601,7 +652,8 @@ export default function AdminBroadcastsPage() {
                         size="sm"
                         variant="ghost"
                         className="h-7 text-xs text-destructive hover:bg-destructive/10"
-                        onClick={() => setDeleteContactId(m.id)}
+                        disabled={selectionDisabled}
+                        onClick={() => setDeleteIds([m.id])}
                       >
                         <Trash2 className="w-3.5 h-3.5 mr-1" /> Delete
                       </Button>
@@ -714,22 +766,23 @@ export default function AdminBroadcastsPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Delete confirmation — inbox message */}
-      <AlertDialog open={!!deleteContactId} onOpenChange={(open) => { if (!open) setDeleteContactId(null) }}>
+      <AlertDialog open={deleteIds.length > 0} onOpenChange={open => { if (!open && !deleting) setDeleteIds([]) }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete this message?</AlertDialogTitle>
+            <AlertDialogTitle>Delete {deleteIds.length} conversation{deleteIds.length === 1 ? '' : 's'}?</AlertDialogTitle>
             <AlertDialogDescription>
-              This will permanently remove this message from the inbox.
+              This permanently deletes the selected messages and all their replies, including from students’ inboxes.
+              You cannot undo this action.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={() => deleteContactId && deleteContactMessage(deleteContactId)}
+              disabled={deleting}
+              onClick={e => { e.preventDefault(); void confirmInboxDelete() }}
             >
-              Delete
+              {deleting ? 'Deleting…' : `Delete ${deleteIds.length}`}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

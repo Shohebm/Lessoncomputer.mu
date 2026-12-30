@@ -68,7 +68,13 @@ function useUnreadNotificationCount() {
     const interval = setInterval(fetchCount, 60_000)
     const onFocus = () => fetchCount()
     window.addEventListener('focus', onFocus)
-    return () => { active = false; clearInterval(interval); window.removeEventListener('focus', onFocus) }
+    window.addEventListener('admin-inbox-changed', onFocus)
+    return () => {
+      active = false
+      clearInterval(interval)
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('admin-inbox-changed', onFocus)
+    }
   }, [pathname])
   return count
 }
