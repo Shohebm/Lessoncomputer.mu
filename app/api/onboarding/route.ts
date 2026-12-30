@@ -14,7 +14,7 @@ export async function POST(req: NextRequest) {
     const { gradeId, fullName, referralSource, referralOther, country, countryOther, ageConfirmed } = await req.json() as {
       gradeId?: string; fullName?: string; referralSource?: string; referralOther?: string; country?: string; countryOther?: string; ageConfirmed?: boolean
     }
-    if (!gradeId) return NextResponse.json({ error: 'Please select what you are studying.' }, { status: 400 })
+    if (!gradeId) return NextResponse.json({ error: 'Please select a course.' }, { status: 400 })
     // Minimum age 11 (Terms §3, Privacy §6) — no account is completed without this confirmation.
     if (ageConfirmed !== true) return NextResponse.json({ error: 'You must be at least 11 years old to use LessonComputer.mu.' }, { status: 400 })
 
@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
     // Validate the grade is real and active.
     const { data: grade } = await (admin as any)
       .from('grades').select('id').eq('id', gradeId).eq('is_active', true).maybeSingle()
-    if (!grade) return NextResponse.json({ error: 'Invalid grade selected.' }, { status: 400 })
+    if (!grade) return NextResponse.json({ error: 'Please select an active course.' }, { status: 400 })
 
     const patch: Record<string, unknown> = { id: user.id, grade_id: gradeId, age_confirmed_at: new Date().toISOString() }
     if (fullName && fullName.trim()) patch.full_name = fullName.trim()
