@@ -1,3 +1,4 @@
+import { recurringPrice } from '@/lib/recurring-price'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createServiceRoleClient } from '@/lib/supabase/server'
 import type { MipsEnvironment } from '@/lib/mips'
@@ -84,18 +85,13 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    // Charge the grade's live price, capped at what the student authorised on the token.
     const { data: gradeRow } = await (admin as any)
       .from('grades')
       .select('live_subscription_price')
       .eq('id', livePkg.grade_id)
       .single()
-    const gradePrice = Number(gradeRow?.live_subscription_price ?? 0)
-    const tokenMax = Number(token.max_amount ?? 0)
-    const amount = gradePrice > 0 ? Math.min(gradePrice, tokenMax || gradePrice) : tokenMax
-    if (!amount || amount <= 0) {
-      return NextResponse.json({ error: 'No recurring price configured for your grade.' }, { status: 400 })
-    }
+    const { amount, issue } = recurringPrice(gradeRow?.live_subscription_price, token.max_amount)
+    if (issue) return NextResponse.json({ error: issue }, { status: 400 })
 
     await (admin as any)
       .from('student_payment_tokens')

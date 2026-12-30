@@ -1,3 +1,4 @@
+import { recurringPrice, recurringFields, recurringGrades } from '@/lib/recurring-price'
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceRoleClient } from '@/lib/supabase/server'
 import { toMipsOrderId, type MipsEnvironment } from '@/lib/mips'
@@ -53,9 +54,6 @@ export async function GET(req: NextRequest) {
     .single()
   const env: MipsEnvironment = (settings?.mips_environment as MipsEnvironment) ?? 'test'
 
-  // Fetch all active tokens. NOTE: student_payment_tokens.student_id → auth.users,
-  // so we do NOT embed profiles here (that cross-table embed can fail); grade/price
-  // are resolved with a separate lookup below.
   const { data: tokensRaw, error: tokensError } = await (admin as any)
     .from('student_payment_tokens')
     .select('id, student_id, id_token, max_amount, currency')
@@ -71,42 +69,25 @@ export async function GET(req: NextRequest) {
     currency: string
   }>
 
-  // Resolve each student's grade + monthly live price in one lookup.
-  const tokenStudentIds = [...new Set(tokens.map((t) => t.student_id))]
-  const gradeByStudent = new Map<string, { gradeId: string | null; gradePrice: number }>()
-  if (tokenStudentIds.length > 0) {
-    const { data: profs } = await (admin as any)
-      .from('profiles')
-      .select('id, grade_id, grade:grades(live_subscription_price)')
-      .in('id', tokenStudentIds)
-    for (const p of (profs ?? []) as any[]) {
-      gradeByStudent.set(p.id, { gradeId: p.grade_id ?? null, gradePrice: Number(p.grade?.live_subscription_price ?? 0) })
-    }
-  }
-
   const results: Array<{ studentId: string; status: string; reason?: string }> = []
 
   for (const token of tokens) {
-    const studentInfo = gradeByStudent.get(token.student_id)
-    const gradeId = studentInfo?.gradeId
-    if (!gradeId) {
-      results.push({ studentId: token.student_id, status: 'skipped', reason: 'no grade' })
-      continue
-    }
-
     // If the student soft-cancelled (is_recurring=false) and billing day arrived
     // without them restoring, their intent is clear — deactivate the ODRP token
     // so we never attempt to charge a card they've effectively abandoned.
-    const { data: recurringLiveSub } = await (admin as any)
+    const { data: subscriptions, error: subscriptionError } = await (admin as any)
       .from('student_subscriptions')
-      .select('id')
+      .select(recurringFields)
       .eq('student_id', token.student_id)
       .eq('subscription_type', 'live')
       .eq('is_recurring', true)
       .eq('status', 'active')
-      .maybeSingle()
 
-    if (!recurringLiveSub) {
+    if (subscriptionError || !subscriptions) {
+      results.push({ studentId: token.student_id, status: 'skipped', reason: 'subscription lookup failed' })
+      continue
+    }
+    if (!subscriptions.length) {
       await (admin as any)
         .from('student_payment_tokens')
         .update({ is_active: false, updated_at: new Date().toISOString() })
@@ -115,10 +96,15 @@ export async function GET(req: NextRequest) {
       continue
     }
 
+    const grade = recurringGrades(subscriptions).get(token.student_id)
+    if (!grade) {
+      results.push({ studentId: token.student_id, status: 'skipped', reason: 'missing or ambiguous subscription grade' })
+      continue
+    }
     const { data: nextPkg } = await (admin as any)
       .from('subscription_packages')
       .select('id, name, price')
-      .eq('grade_id', gradeId)
+      .eq('grade_id', grade.id)
       .eq('package_type', 'live_month')
       .eq('is_active', true)
       .eq('month', nextMonth)
@@ -144,15 +130,9 @@ export async function GET(req: NextRequest) {
       continue
     }
 
-    // The live-month package's `price` column is 0 — the real monthly price lives on
-    // the grade. Charge the grade's live_subscription_price, capped at what the student
-    // authorised (token.max_amount); fall back to the token cap if the grade price is unset.
-    const gradePrice = Number(studentInfo?.gradePrice ?? 0)
-    const tokenMax = Number(token.max_amount ?? 0)
-    const amount = gradePrice > 0 ? Math.min(gradePrice, tokenMax || gradePrice) : tokenMax
-
-    if (!amount || amount <= 0) {
-      results.push({ studentId: token.student_id, status: 'skipped', reason: `no recurring price (grade ${gradePrice}, token max ${tokenMax})` })
+    const { amount, issue } = recurringPrice(grade.live_subscription_price, token.max_amount)
+    if (issue) {
+      results.push({ studentId: token.student_id, status: 'skipped', reason: issue })
       continue
     }
 

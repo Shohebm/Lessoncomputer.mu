@@ -1,3 +1,4 @@
+import { recurringPrice, recurringFields, recurringGrades } from '@/lib/recurring-price'
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { CreditCard, CheckCircle2, XCircle, Clock, CalendarClock, BarChart3, PlayCircle, Radio, Users } from 'lucide-react'
@@ -75,7 +76,7 @@ export default async function AdminPaymentsPage({ searchParams }: { searchParams
       .limit(200),
     (supabase as any)
       .from('student_subscriptions')
-      .select('student_id')
+      .select(recurringFields)
       .eq('subscription_type', 'live')
       .eq('is_recurring', true)
       .eq('status', 'active'),
@@ -97,7 +98,7 @@ export default async function AdminPaymentsPage({ searchParams }: { searchParams
   if (ordersError) console.error('[admin/payments] orders fetch error:', ordersError)
 
   const rawOrders = (ordersRaw ?? []) as MipsOrder[]
-  const recurringStudentIds = new Set(((recurringSubs ?? []) as any[]).map((s) => s.student_id))
+  const subscriptions = recurringGrades(recurringSubs ?? [])
   const billingDay = Number((settings as any)?.billing_day ?? 28)
   const nextDate = nextBillingDate(billingDay)
 
@@ -198,19 +199,19 @@ export default async function AdminPaymentsPage({ searchParams }: { searchParams
 
   // Upcoming recurring payments: students with an active token AND an active recurring live sub
   const upcoming = ((tokens ?? []) as any[])
-    .filter((t) => recurringStudentIds.has(t.student_id))
+    .filter((t) => subscriptions.has(t.student_id))
     .map((t) => ({
       studentId: t.student_id,
       name: profileMap[t.student_id]?.name ?? 'Unknown',
-      gradeName: profileMap[t.student_id]?.gradeName ?? null,
-      amount: Number(t.max_amount),
+      gradeName: subscriptions.get(t.student_id)?.name ?? 'Check subscription grade',
+      ...recurringPrice(subscriptions.get(t.student_id)?.live_subscription_price, t.max_amount),
       currency: t.currency ?? 'MUR',
     }))
     .sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''))
 
   // Global upcoming recurring payments across all students (next billing cycle).
-  const upcomingTotal = upcoming.reduce((sum, u) => sum + (Number.isFinite(u.amount) ? u.amount : 0), 0)
-  const upcomingCount = upcoming.length
+  const upcomingTotal = upcoming.reduce((sum, u) => sum + (u.issue ? 0 : u.amount), 0)
+  const upcomingCount = upcoming.filter((u) => !u.issue).length
 
   const totals = orders.reduce((acc, o) => {
     if (o.status === 'paid') acc.revenue += o.amount
@@ -275,7 +276,7 @@ export default async function AdminPaymentsPage({ searchParams }: { searchParams
                   <tr key={u.studentId} className="hover:bg-muted/20 transition-colors">
                     <td className="px-4 py-2.5 font-medium">{u.name}</td>
                     <td className="px-4 py-2.5 text-muted-foreground">{u.gradeName ?? '—'}</td>
-                    <td className="px-4 py-2.5 text-muted-foreground whitespace-nowrap">{nextDate.toLocaleDateString('en-MU', { dateStyle: 'medium' })}</td>
+                    <td className="px-4 py-2.5 text-muted-foreground whitespace-nowrap">{u.issue ? <span className="text-amber-700">{u.amount ? 'Card authorisation required' : 'Check grade price'}</span> : nextDate.toLocaleDateString('en-MU', { dateStyle: 'medium' })}</td>
                     <td className="px-4 py-2.5 text-right font-semibold whitespace-nowrap">{formatMoney(u.amount)}</td>
                   </tr>
                 ))}
