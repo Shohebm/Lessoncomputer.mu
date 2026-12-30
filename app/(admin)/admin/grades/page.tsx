@@ -101,6 +101,9 @@ function GradeDialog({ grade, onDone }: { grade?: Grade; onDone: () => void }) {
         })
         const r = await res.json().catch(() => ({}))
         if (res.ok) {
+          if (r.requiresAuthorisation > 0) {
+            toast.warning(`${r.requiresAuthorisation} subscriber(s) need fresh card authorisation before renewal.`)
+          }
           if (r.notices > 0) toast.success(`Price-change notice sent to ${r.notices} subscriber${r.notices === 1 ? '' : 's'}.`)
         } else {
           toast.error(r.error ?? 'Price saved, but the subscriber notices could not be sent.')

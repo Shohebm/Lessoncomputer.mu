@@ -1,3 +1,4 @@
+import { recurringPrice } from '@/lib/recurring-price'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createServiceRoleClient } from '@/lib/supabase/server'
 import type { MipsEnvironment } from '@/lib/mips'
@@ -23,7 +24,7 @@ export async function POST(req: NextRequest) {
     // Load the failed order and verify it belongs to the caller.
     const { data: order } = await (admin as any)
       .from('mips_orders')
-      .select('id, student_id, package_ids, currency, status, is_recurring, metadata')
+      .select('*')
       .eq('id', orderId)
       .single()
 
@@ -31,6 +32,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Order not found' }, { status: 404 })
     }
     if (order.status === 'paid') return NextResponse.json({ ok: true }) // nothing to retry
+
+    if (order.renewal_for) return NextResponse.json({ error: 'Complete the price change through MIPS from Orders and Subscriptions.' }, { status: 409 })
 
     // Identify the recurring live_month package this order was for.
     const { data: pkgs } = await (admin as any)
@@ -67,6 +70,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, alreadyActive: true })
     }
 
+    const { data: pending, error: pendingError } = await (admin as any).from('mips_orders')
+      .select('id').eq('student_id', user.id).eq('status', 'pending')
+      .contains('package_ids', [livePkg.id]).limit(1)
+    if (pendingError || pending?.length) {
+      return NextResponse.json({ error: 'Check the pending payment before retrying.' }, { status: 409 })
+    }
+
     // Stored ODRP token (admin-only under RLS). Reactivate it — a failed charge may
     // have deactivated it — so the claim can go through.
     const { data: token } = await (admin as any)
@@ -84,18 +94,13 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    // Charge the grade's live price, capped at what the student authorised on the token.
     const { data: gradeRow } = await (admin as any)
       .from('grades')
       .select('live_subscription_price')
       .eq('id', livePkg.grade_id)
       .single()
-    const gradePrice = Number(gradeRow?.live_subscription_price ?? 0)
-    const tokenMax = Number(token.max_amount ?? 0)
-    const amount = gradePrice > 0 ? Math.min(gradePrice, tokenMax || gradePrice) : tokenMax
-    if (!amount || amount <= 0) {
-      return NextResponse.json({ error: 'No recurring price configured for your grade.' }, { status: 400 })
-    }
+    const { amount, issue } = recurringPrice(gradeRow?.live_subscription_price, token.max_amount)
+    if (issue) return NextResponse.json({ error: issue }, { status: 400 })
 
     await (admin as any)
       .from('student_payment_tokens')

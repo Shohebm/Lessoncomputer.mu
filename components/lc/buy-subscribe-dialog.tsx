@@ -37,6 +37,7 @@ interface LivePackageItem {
 }
 
 interface Props {
+  priceRenewal?: boolean
   videoPackages: VideoPackageItem[]
   mandatoryPackageId?: string
   subscribedPackageIds?: string[]
@@ -58,6 +59,7 @@ interface Props {
 }
 
 export function BuySubscribeDialog({
+  priceRenewal = false,
   videoPackages,
   mandatoryPackageId,
   subscribedPackageIds = [],
@@ -210,6 +212,7 @@ export function BuySubscribeDialog({
         body: JSON.stringify({
           orderType,
           packageIds,
+          priceRenewal,
           amount: combinedTotal,
           description,
           isRecurring: hasLiveSelected,
@@ -267,7 +270,8 @@ export function BuySubscribeDialog({
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-md flex flex-col max-h-[85dvh] z-[60]" aria-describedby={undefined}>
           <DialogHeader>
-            <DialogTitle>Complete your purchase</DialogTitle>
+            <DialogTitle>{priceRenewal ? 'Confirm your new monthly price' : 'Complete your purchase'}</DialogTitle>
+            {priceRenewal && <p className="text-sm">Pay now for {liveMonthLabel}. Automatic payments resume for the following month.</p>}
           </DialogHeader>
 
           <div className="space-y-4 py-1 overflow-y-auto flex-1 min-h-0">
@@ -310,6 +314,7 @@ export function BuySubscribeDialog({
                     includeLive ? 'border-primary/40 bg-primary/5' : 'border-border/60 hover:bg-muted/20'
                   }`}>
                     <Checkbox
+                      disabled={priceRenewal}
                       checked={includeLive}
                       onCheckedChange={(v) => {
                         setIncludeLive(!!v)

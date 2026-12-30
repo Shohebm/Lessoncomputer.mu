@@ -90,7 +90,7 @@ export async function POST(req: NextRequest) {
     // Look up by merchant_order_id (our toMipsOrderId value), not id_order (MIPS-generated)
     const { data: orderRaw } = await (admin as any)
       .from('mips_orders')
-      .select('id, student_id, order_type, package_ids, is_recurring, status, metadata')
+      .select('*')
       .eq('mips_transaction_id', details.merchant_order_id)
       .single()
 
@@ -100,6 +100,9 @@ export async function POST(req: NextRequest) {
       order_type: 'video' | 'live' | 'mixed'
       package_ids: string[]
       is_recurring: boolean
+      renewal_for: string | null
+      amount: number
+      currency: string
       status: string
       metadata: { recurringAmount?: number | null; [key: string]: unknown } | null
     } | null
@@ -111,6 +114,37 @@ export async function POST(req: NextRequest) {
 
     if (order.status === 'paid') {
       return imn('success') // idempotent
+    }
+
+    if (order.renewal_for) {
+      const status = details.status?.toUpperCase()
+      if (status === 'FAIL') {
+        await (admin as any).from('mips_orders').update({ status: 'failed',
+          metadata: { ...order.metadata, checkoutUrl: null }, updated_at: new Date().toISOString(),
+        }).eq('id', order.id).eq('status', 'pending').is('metadata->>awaitingToken', null)
+        return imn('fail')
+      }
+      if (status !== 'SUCCESS' || Number(details.amount) !== Number(order.amount) ||
+          details.currency !== order.currency || order.metadata?.env !== env) return imn('fail')
+      const token = details.id_token || details.token?.id_token || findOdrpToken(details)
+      if (!token?.trim()) {
+        // Do not issue another checkout for a payment MIPS already accepted.
+        await (admin as any).from('mips_orders').update({
+          metadata: { ...order.metadata, awaitingToken: true, checkoutUrl: null },
+        }).eq('id', order.id).eq('status', 'pending')
+        console.error('[payment/callback] Replacement token missing', order.id)
+        return imn('fail')
+      }
+      const { data: completed, error } = await (admin as any).rpc('finish_price_renewal', {
+        order_uuid: order.id, new_token: token, last_four: details.card_last_four_digit ?? null,
+        transaction_ref: details.transaction_id ?? null, method: details.payment_method ?? null,
+      })
+      if (error) {
+        console.error('[payment/callback] Replacement failed', order.id, error.code)
+        return imn('fail')
+      }
+      if (completed) await sendMetaPurchase(admin, order.id).catch(() => {})
+      return imn('success')
     }
 
     // status is uppercase 'SUCCESS' or 'FAIL'
@@ -147,7 +181,8 @@ export async function POST(req: NextRequest) {
         const pkg = pkgMap.get(id)
         if (pkg?.package_type !== 'live_month' || !pkg.month || !pkg.year) return best
         if (!best) return id
-        const bestPkg = pkgMap.get(best)!
+        const bestPkg = pkgMap.get(best)
+        if (!bestPkg?.year || !bestPkg.month) return id
         return pkg.year > bestPkg.year || (pkg.year === bestPkg.year && pkg.month > bestPkg.month)
           ? id : best
       }, null)
