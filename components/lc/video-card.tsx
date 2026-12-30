@@ -6,8 +6,10 @@ import { Badge } from '@/components/ui/badge'
 import type { Video } from '@/lib/types/database'
 import { usePrice } from '@/components/lc/currency-provider'
 
+export type CardVideo = Pick<Video, 'id' | 'title' | 'thumbnail_url' | 'duration_minutes' | 'is_free' | 'is_demo' | 'grade' | 'price'>
+
 interface VideoCardProps {
-  video: Video
+  video: CardVideo
   owned?: boolean
 }
 
@@ -66,10 +68,10 @@ export function VideoCard({ video, owned }: VideoCardProps) {
               </Badge>
             )}
             <span className="text-sm font-semibold ml-auto">
-              {video.is_free || owned ? (
+              {video.is_free || video.is_demo ? (
                 <span className="text-primary">Free</span>
               ) : (
-                price(Number((video as any).price) || 0)
+                owned ? <span className="text-primary">Included</span> : price(Number(video.price) || 0)
               )}
             </span>
           </div>

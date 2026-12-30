@@ -1,3 +1,4 @@
+import { playableChapterIds } from '@/lib/video-access'
 import { tuitionOrder } from '@/lib/tuition-order'
 import { createClient } from '@/lib/supabase/server'
 import { getCurrencyInfo } from '@/lib/currency'
@@ -25,16 +26,17 @@ export default async function MyVideoPackagesPage({ searchParams }: { searchPara
   const [{ data: profile }, { data: subsRaw }] = await Promise.all([
     supabase
       .from('profiles')
-      .select('grade_id, grade:grades(id, name, color, slug)')
+      .select('is_active, grade_id, grade:grades(id, name, color, slug)')
       .eq('id', user!.id)
       .single(),
     (supabase as any)
       .from('student_subscriptions')
-      .select('package_id, purchased_at, valid_from, valid_until, package:subscription_packages(package_type, grade:grades(id, name, color, slug))')
+      .select('subscription_type, package_id, purchased_at, valid_from, valid_until, package:subscription_packages(package_type, grade:grades(id, name, color, slug))')
       .eq('student_id', user!.id)
       .eq('status', 'active'),
   ])
 
+  const unlocked = new Set(await playableChapterIds(supabase, subsRaw ?? [], (profile as any)?.is_active === true))
   const profileGrade = (profile?.grade as VideoGrade | null) ?? null
 
   // A video subscription grants access only within its validity window; NULL dates =
@@ -212,7 +214,7 @@ export default async function MyVideoPackagesPage({ searchParams }: { searchPara
                     <div className="flex flex-wrap gap-1.5">
                       {chapters.map((ch: any) => (
                         <Badge key={ch.id} variant="secondary" className="text-xs">
-                          <Lock className="w-2.5 h-2.5 mr-1" />{ch.title}
+                          {!unlocked.has(ch.id) && <Lock className="w-2.5 h-2.5 mr-1" />}{ch.title}
                         </Badge>
                       ))}
                     </div>
